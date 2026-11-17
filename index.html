@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.5.9 (2026-10-29)</div>
+    <div class="tag">DRTV 원툴 v1.7.0 (2026-11-17)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -137,7 +137,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
       <button data-v="facts">플랜·실송출 DB</button>
       <button data-v="dash">큐시트 대시보드</button>
       <button data-v="export">납품 파일</button>
-      <button data-v="actual">실송출 비교</button>
+      <button data-v="actual">실송출 변환·비교</button>
       <div class="grp">기준 정보</div>
       <button data-v="dim">디멘션</button>
       <button data-v="map">매핑 관리</button>
@@ -342,7 +342,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     const splitMap = new Map(Object.entries(opt.splitGroups || {}).map(([g, a]) => [g, new Set((a || []).map(x => s(x).trim()))]));
     const SEP = '\u0001';
     const keyMode = opt.keyMode || 'cc', vatDiv = opt.vatDiv || 1.1, fixed = opt.fixed || {}, tLabel = opt.target || '4059F';
-    const durS = v => { if (isBlank(v)) return ''; const n = Number(v); return isNaN(n) ? s(v).trim() : String(n); };
+    const durS = v => { if (isBlank(v)) return ''; const m = /\d+(?:\.\d+)?/.exec(s(v)); return m ? String(Number(m[0])) : s(v).trim(); };
     const kPart = (cr, dur, cta, cue) => keyMode === 'ccd' ? cr + '\u0002' + durS(dur) : keyMode === 'ccc' && !cue ? cr + s(cta).trim() : cr;
     const codeOf = k => k.replace(SEP, '').replace('\u0002', '');
     const tokenMonth = opt.tokenMonth !== false;
@@ -407,11 +407,12 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     unCre.forEach(c => W('error', '소재 디멘션', `소재 "${c}" 가 cre 시트에 없음`, c));
 
     // 3) 클락매트릭스
-    const cm = new Map(), cmSt = new Map();
+    const cm = new Map(), cmSt = new Map(), cmLoose = new Map();
     const isStRow = (chS, raw) => splitMap.has(chS) && raw !== chS && splitMap.get(chS).has(raw);
     dim.clockmatrix.filter(r => s(r.YM).trim() === ym).forEach(r => {
       const chS = mapVal(chMap, s(r.Channel)), rawCh = s(r.Channel).trim(), crR = s(r.Creative), crS0 = creMap.has(chS + '::' + crR) ? creMap.get(chS + '::' + crR) : mapVal(creMap, crR), crS = kPart(crS0, r.Dur, r.CTA), k = chS + SEP + crS;
       if (isStRow(chS, rawCh)) { cmSt.set(rawCh + SEP + crS, r); return; }
+      if (keyMode === 'ccd') { const lk = chS + SEP + crS0; (cmLoose.get(lk) || cmLoose.set(lk, []).get(lk)).push({ r, dur: durS(r.Dur) }); }
       if (cm.has(k)) {
         const a = cm.get(k), same = s(a['Clock-number']) === s(r['Clock-number']) && s(a['Tel-No']) === s(r['Tel-No']);
         W(same ? 'info' : 'error', 'CreKey 충돌', `클락매트릭스 ${ym} "${codeOf(k)}" 에 원문 "${s(a.Channel)}${s(a.Creative)}" 와 "${s(r.Channel)}${s(r.Creative)}" 가 함께 묶입니다` + (same ? ' (클락·전화번호 같음)' : `. 클락 ${s(a['Clock-number'])} / ${s(r['Clock-number'])}, 전화 ${s(a['Tel-No'])} / ${s(r['Tel-No'])} 중 첫 행만 씁니다`), codeOf(k));
@@ -421,8 +422,19 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     });
     if (!cm.size) W('error', '클락매트릭스', `clockmatrix 에 YM="${ym}" 행이 없습니다`);
     const noCm = new Set();
-    daily.forEach(d => { const c = (d.Split && cmSt.get(d.stKey)) || cm.get(d.key); d._cm = c || null; if (d.Split && cmSt.get(d.stKey)) d._cmSt = true; if (!c) noCm.add(d.Channel + ' / ' + d.Creative); });
-    noCm.forEach(k => W('error', '클락매트릭스', `클락넘버·전화번호 없음: ${k}`, k));
+    const cmFb = new Map(), cmHint = new Map();
+    daily.forEach(d => {
+      let c = (d.Split && cmSt.get(d.stKey)) || cm.get(d.key);
+      if (!c && keyMode === 'ccd') {
+        const cands = cmLoose.get(d.Channel + SEP + d.Creative) || [], blank = cands.filter(x => x.dur === '');
+        if (blank.length === 1) { c = blank[0].r; cmFb.set(d.Channel + ' / ' + d.Creative, (cmFb.get(d.Channel + ' / ' + d.Creative) || 0) + 1); }
+        else if (cands.length) cmHint.set(d.Channel + ' / ' + d.Creative + ' (큐시트 ' + durS(d.Dur) + '초)', cands.map(x => x.dur || '빈칸').join(', '));
+      }
+      d._cm = c || null; if (d.Split && cmSt.get(d.stKey)) d._cmSt = true;
+      if (!c) noCm.add(d.Channel + ' / ' + d.Creative + (keyMode === 'ccd' ? ' · ' + (durS(d.Dur) || '?') + '초' : ''));
+    });
+    cmFb.forEach((n, k) => W('warn', '초수', `클락매트릭스 ${k}: 초수(Dur)가 빈칸인 행 하나뿐이라 채널·소재로 맞춰 썼습니다 (${n}스팟). 디멘션에 초수를 채워 주세요`));
+    noCm.forEach(k => { const h = [...cmHint.entries()].find(([hk]) => hk.startsWith(k.replace(/ · .*$/, ''))); W('error', '클락매트릭스', `클락넘버·전화번호 없음: ${k}` + (h ? ` · 같은 채널·소재의 클락 행은 있으나 초수가 다름 (클락 쪽 초수: ${h[1]})` : ''), k); });
 
     // 4) 미디어플랜 → 보너스율
     const mp = new Map(), mpSt = new Map(), mpStKeys = new Map();
@@ -438,6 +450,13 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     const codeSeen = new Map();
     [...cm.keys(), ...mp.keys(), ...daily.map(x => x.key)].forEach(k => { const c = codeOf(k); const set = codeSeen.get(c) || new Set(); set.add(k); codeSeen.set(c, set); });
     codeSeen.forEach((set, c) => { if (set.size > 1) W('warn', 'CreKey 충돌', `채널명과 소재명을 이어 붙인 CreKey "${c}" 가 서로 다른 채널·소재 조합 ${set.size}개에서 똑같이 나옵니다 (${[...set].map(x => x.replace('\u0001', ' + ').replace('\u0002', ' ')).join(', ')}). 엔진은 구분해서 처리하지만 엑셀 VLOOKUP 에서는 꼬일 수 있습니다`); });
+    if (keyMode === 'ccd') {
+      const loose = new Map(); mp.forEach(p => { const [ch, rest] = p.key.split(SEP); const [cr, du] = rest.split('\u0002'); const lk = ch + SEP + cr; (loose.get(lk) || loose.set(lk, []).get(lk)).push({ p, du }); });
+      const need = new Set(daily.filter(d => !mp.has(d.key) && !mpStKeys.has(d.key)).map(d => d.key));
+      need.forEach(k => { const [ch, rest] = k.split(SEP); const cr = rest.split('\u0002')[0]; const cands = loose.get(ch + SEP + cr) || [], blank = cands.filter(x => x.du === '');
+        if (blank.length === 1 && cands.length === 1) { mp.set(k, { ...blank[0].p, key: k, code: codeOf(k) }); mp.delete(blank[0].p.key); W('warn', '초수', `미디어플랜 ${ch} / ${cr}: Duration 이 빈칸인 행 하나뿐이라 큐시트 ${rest.split('\u0002')[1]}초로 맞춰 썼습니다. 디멘션에 Duration 을 채워 주세요`); }
+        else if (cands.length) W('error', '미디어플랜', `미디어플랜 ${ch} / ${cr}: 큐시트는 ${rest.split('\u0002')[1]}초인데 플랜 행의 Duration 은 ${cands.map(x => x.du || '빈칸').join(', ')}`); });
+    }
     const mv = new Map();
     daily.forEach(d => mv.set(d.key, (mv.get(d.key) || 0) + d.unit));
     const bonus = [];
@@ -510,7 +529,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
         'VO Artist': fixed['VO Artist'] != null ? fixed['VO Artist'] : '', 'SPOT': 1, 'Media Cost': isNaN(c15) ? null : c15 * 0.85, 'Media Cost 15%': isNaN(c15) ? null : c15,
         'Total Cost inc DTV fee': '', 'Audience\u00a0Rating': ar, 'Impacts': imp, '4059F Audience Rating': far, '4059F Impacts': f,
         '구분': 'TVC', 'Matched Tel-No': ymd(d.Date) + '-' + (tel || 'nan'),
-        _creativeDetail: d.Creative, _sheet: d._sheet, _station: d.Station, _group: d.Channel, _cmSt: !!d._cmSt,
+        _creativeDetail: d.Creative, _sheet: d._sheet, _station: d.Station, _group: d.Channel, _cmSt: !!d._cmSt, _unit: d.unit,
       };
     });
     if (imps && stMiss) W('warn', '패키지 채널', `실제 송출 채널 기준 시청률을 찾지 못해 패키지 합산으로 넣은 행 ${stMiss}건`);
@@ -548,7 +567,174 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     return (y && m) ? y + m + '월' : '';
   }
 
-  const api = { convert, parseCuesheet, loadDimension, parseAvgImps, parseAvgImpsRaw, buildImps, toNum, buildMap, guessYM, normalizeTime, OUT_COLS, ymd };
+  /* ---------- 실송출 (닐슨 아리아나 포스트바이 데일리 리포트) ---------- */
+  // 원본 로직: #02_Planned Media(Sheet1).ipynb (그린피스·플랜코리아·WFP·동물자유연대 공통 흐름)
+  // 1) 실송출 행에 클락넘버·전화번호 매핑  2) 남은 큐시트(오늘 이후)와 측정 안 되는 채널의 큐시트를 합침
+  // 3) CreKey별 MediaValue 합 ÷ 예산(15%) 으로 보너스율 재계산  4) 스팟 단가 = MediaValue ÷ 보너스율 ÷ SPOT
+  const secOf = v => {
+    if (isBlank(v)) return null;
+    if (typeof v === 'number') return Math.round(v * 86400);
+    if (v instanceof Date) return v.getUTCHours() * 3600 + v.getUTCMinutes() * 60 + v.getUTCSeconds();
+    const m = /(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(String(v)); if (!m) return null;
+    const dd = /(\d+)\s*day/.exec(String(v));
+    return (dd ? +dd[1] * 86400 : 0) + (+m[1]) * 3600 + (+m[2]) * 60 + (+(m[3] || 0));
+  };
+  const hms = (sec, withSec) => { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = sec % 60; return pad2(h) + ':' + pad2(m) + (withSec ? ':' + pad2(x) : ''); };
+  function dateOf(v) {
+    if (isBlank(v)) return null;
+    if (typeof v === 'number') return new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5);
+    if (v instanceof Date) return new Date(Date.UTC(v.getFullYear(), v.getMonth(), v.getDate()));
+    const m = /(\d{4})[-./](\d{1,2})[-./](\d{1,2})/.exec(String(v)); return m ? mkDate(+m[1], +m[2], +m[3]) : null;
+  }
+  const ymOf = d => String(d.getUTCFullYear()).slice(2) + pad2(d.getUTCMonth() + 1) + '월';
+
+  function parseDailyReport(XLSX, wb) {
+    const rows = sheetRows(XLSX, wb.Sheets[wb.SheetNames[0]]);
+    const hi = rows.findIndex(r => r && s(r[0]).trim() === '타겟');
+    if (hi < 0) throw new Error('실송출 파일에서 "타겟" 머리행을 찾지 못했습니다 (닐슨 아리아나 포스트바이 데일리 리포트 형식)');
+    const hdr = rows[hi].map(h => s(h).trim()), ix = n => hdr.indexOf(n);
+    const need = ['타겟', '일자', '채널', 'CopyLine', '프로그램', 'CM위치', '시작시간', '광고비', '광고횟수', '총시청자수'];
+    const miss = need.filter(n => ix(n) < 0); if (miss.length) throw new Error('실송출 파일에 열이 없습니다: ' + miss.join(', '));
+    const iDur = hdr.findIndex(h => h.startsWith('집행시간'));
+    const meta = {}; rows.slice(0, hi).forEach(r => { const k = s(r[0]).replace(/\s/g, ''), v = s(r[1]).replace(/;\s*$/, '').trim(); if (k === '선택일자:') meta.period = v; if (k === '선택된브랜드:') meta.brand = v; });
+    const byT = new Map();
+    rows.slice(hi + 1).forEach(r => {
+      if (!r || isBlank(r[ix('타겟')])) return;
+      const dt = dateOf(r[ix('일자')]); if (!dt) return;
+      const t = s(r[ix('타겟')]).trim(), sec = secOf(r[ix('시작시간')]);
+      const o = { date: dt, chRaw: s(r[ix('채널')]).trim(), copy: s(r[ix('CopyLine')]).trim(), prog: r[ix('프로그램')], adType: ix('광고유형') >= 0 ? r[ix('광고유형')] : null, cls: ix('시급') >= 0 ? r[ix('시급')] : null, pos: r[ix('CM위치')],
+        sec, durSec: iDur >= 0 ? secOf(r[iDur]) : null, cost: toNum(r[ix('광고비')]), spot: toNum(r[ix('광고횟수')]), imp: toNum(r[ix('총시청자수')]) };
+      (byT.get(t) || byT.set(t, []).get(t)).push(o);
+    });
+    meta.targets = [...byT.keys()];
+    return { byT, meta };
+  }
+
+  function convertActual(input) {
+    const { daily, dim, ym, plan, opt = {} } = input;
+    const SEP = '\u0001', keyMode = opt.keyMode || 'cc', vatDiv = opt.vatDiv || 1.1, fixed = opt.fixed || {}, tLabel = opt.target || '4059F';
+    const universe = opt.universe || [7873059, 48447501];
+    const durS = v => { if (isBlank(v)) return ''; const m = /\d+(?:\.\d+)?/.exec(s(v)); return m ? String(Number(m[0])) : s(v).trim(); };
+    const kPart = (cr, dur, cta, cue) => keyMode === 'ccd' ? cr + '\u0002' + durS(dur) : keyMode === 'ccc' && !cue ? cr + s(cta).trim() : cr;
+    const codeOf = k => k.replace(SEP, '').replace('\u0002', '');
+    const label = k => k.replace(SEP, ' / ').replace('\u0002', ' · ') + (keyMode === 'ccd' ? '초' : '');
+    const chMap = buildMap(dim.channel), creMap = buildMap(dim.cre), dtvMap = buildMap(dim.dtvCre || []);
+    const useDtv = opt.dtvCreative !== false;
+    const warn = [], W = (level, type, msg, detail) => warn.push({ level, type, msg, detail: detail || '' });
+
+    // 1) 개인 / 타겟 행 짝짓기 (같은 순서로 나오는 두 블록)
+    const keyOf = o => [ymd(o.date), o.chRaw, o.copy, s(o.prog), o.sec].join('|');
+    const all = daily.byT.get('개인'), tg = daily.byT.get(tLabel);
+    if (!all) throw new Error('실송출 파일에 "개인" 타겟 행이 없습니다 (파일 타겟: ' + [...daily.byT.keys()].join(', ') + ')');
+    if (!tg) W('error', '시청률', `실송출 파일에 타겟 "${tLabel}" 행이 없어 타겟 Impacts 를 0으로 둡니다 (파일 타겟: ${[...daily.byT.keys()].join(', ')})`);
+    const A = all.filter(o => ymOf(o.date) === ym), T = tg ? tg.filter(o => ymOf(o.date) === ym) : [];
+    if (!A.length) throw new Error(`실송출 파일에 ${ym} 행이 없습니다 (파일 기간: ${(daily.meta && daily.meta.period) || '-'})`);
+    let tImp;
+    if (T.length === A.length && T.every((t, i) => keyOf(t) === keyOf(A[i]))) tImp = T.map(t => t.imp);
+    else {
+      const q = new Map(); T.forEach(t => { const k = keyOf(t); (q.get(k) || q.set(k, []).get(k)).push(t.imp); });
+      let miss = 0; tImp = A.map(a => { const l = q.get(keyOf(a)); if (l && l.length) return l.shift(); miss++; return 0; });
+      if (tg) W('warn', '시청률', `개인·${tLabel} 행 순서가 달라 일자·채널·소재·프로그램·시각으로 맞췄습니다${miss ? ` (짝 없음 ${miss}행은 타겟 Impacts 0)` : ''}`);
+    }
+
+    // 2) 채널·소재 매핑, 전화 운영 시간 밖 Phone 소재 → Search 소재
+    const chTargets = new Set(dim.channel.map(p => p.to)), creTargets = new Set(dim.cre.map(p => p.to));
+    const unCh = new Map(), unCre = new Map(); let slotN = 0;
+    const act = A.map((o, i) => {
+      const ch = mapVal(chMap, o.chRaw); if (!chMap.has(o.chRaw) && !chTargets.has(o.chRaw)) unCh.set(o.chRaw, (unCh.get(o.chRaw) || 0) + 1);
+      const sc = ch + '::' + o.copy; let cr = creMap.has(sc) ? creMap.get(sc) : mapVal(creMap, o.copy);
+      if (!creMap.has(sc) && !creMap.has(o.copy) && !creTargets.has(o.copy)) unCre.set(o.copy, (unCre.get(o.copy) || 0) + 1);
+      if (opt.phoneSlot && /Phone$/.test(cr)) { const wd = o.date.getUTCDay(), h = Math.floor((o.sec || 0) / 3600); if (!(wd >= 1 && wd <= 5 && h >= 9 && h <= 19)) { cr = cr.replace(/Phone$/, 'Search'); slotN++; } }
+      return { src: 'actual', o, Channel: ch, cr, key: ch + SEP + kPart(cr, o.durSec != null ? o.durSec : '', null, true), mv: o.cost * 1000, spot: o.spot || 0, imp: o.imp, timp: tImp[i] };
+    });
+    unCh.forEach((n, c) => W('warn', '채널 디멘션', `실송출 채널 "${c}" (${n}행) 이 channel 시트에 없어 원문 그대로 사용`, c));
+    unCre.forEach((n, c) => W('error', '소재 디멘션', `실송출 CopyLine "${c}" (${n}행) 이 cre 시트에 없음`, c));
+    if (opt.phoneSlot && slotN) W('info', '전화 운영 시간', `평일 9~19시대 밖에 나간 Phone 소재 ${slotN}행을 Search 소재로 바꿨습니다`);
+
+    // 3) 클락매트릭스
+    const cm = new Map(), cmLoose = new Map();
+    dim.clockmatrix.filter(r => s(r.YM).trim() === ym).forEach(r => {
+      const chS = mapVal(chMap, s(r.Channel)), crR = s(r.Creative), crS0 = creMap.has(chS + '::' + crR) ? creMap.get(chS + '::' + crR) : mapVal(creMap, crR), k = chS + SEP + kPart(crS0, r.Dur, r.CTA);
+      if (keyMode === 'ccd') { const lk = chS + SEP + crS0; (cmLoose.get(lk) || cmLoose.set(lk, []).get(lk)).push({ r, dur: durS(r.Dur) }); }
+      if (!cm.has(k)) cm.set(k, r);
+    });
+    if (!cm.size) W('error', '클락매트릭스', `clockmatrix 에 YM="${ym}" 행이 없습니다`);
+    const noCm = new Map();
+    act.forEach(a => {
+      let c = cm.get(a.key);
+      if (!c && keyMode === 'ccd') { const cands = (cmLoose.get(a.Channel + SEP + a.cr) || []).filter(x => x.dur === ''); if (cands.length === 1) c = cands[0].r; }
+      a.cm = c || null; if (!c) noCm.set(label(a.key), (noCm.get(label(a.key)) || 0) + 1);
+    });
+    noCm.forEach((n, k) => W('error', '클락매트릭스', `실송출 ${n}행의 클락넘버·전화번호 없음: ${k}`, k));
+
+    // 4) 예산 (미디어플랜, 15%)
+    const budget = new Map();
+    dim.mediaplan.filter(r => s(r.YM).trim() === ym).forEach(r => {
+      const ch = mapVal(chMap, s(r.Channel)), crR = s(r.Creative), cr0 = creMap.has(ch + '::' + crR) ? creMap.get(ch + '::' + crR) : mapVal(creMap, crR), k = ch + SEP + kPart(cr0, r.Duration, r.CTA);
+      if (budget.has(k)) { W('warn', 'CreKey 충돌', `미디어플랜 ${ym} "${codeOf(k)}" 가 두 번 나옵니다. 첫 행 예산만 씁니다 (노트북은 이 경우 행이 두 배로 늘어남)`, codeOf(k)); return; }
+      budget.set(k, { c11: toNum(r['Media Cost']), c15: toNum(r['Media Cost']) / vatDiv });
+    });
+    if (!budget.size) W('error', '미디어플랜', `mediaplan 에 YM="${ym}" 행이 없습니다`);
+
+    // 5) 큐시트(플랜) 행: 측정 안 되는 채널 전체 + 마지막 실송출일 이후
+    const today = act.reduce((m, a) => a.o.date > m ? a.o.date : m, act[0].o.date);
+    const actCh = new Set(act.map(a => a.Channel));
+    const pRows = (plan && plan.rows) || [], pb = (plan && plan.bonusByCode) || new Map();
+    const planCh = new Set(pRows.map(o => o.Channel)), excl = [...planCh].filter(c => !actCh.has(c)).sort();
+    let noPb = new Map();
+    const pl = [];
+    pRows.forEach(o => {
+      const ex = excl.includes(o.Channel); if (!ex && !(o.Date > today)) return;
+      const cr = s(o._creativeDetail || o.Creative), key = o.Channel + SEP + kPart(cr, o.Dur, null, true);
+      let mv = o._unit != null && o._unit !== '' ? +o._unit : NaN;
+      if (isNaN(mv)) { const b = pb.get(codeOf(key)); if (b == null) { noPb.set(label(key), (noPb.get(label(key)) || 0) + 1); mv = 0; } else mv = (+o['Media Cost 15%'] || 0) * b; }
+      pl.push({ src: 'plan', p: o, Channel: o.Channel, cr, key, mv, spot: 1, remark: o.Date > today ? '예정' : '완료' });
+    });
+    noPb.forEach((n, k) => W('error', '큐시트 단가', `큐시트 ${n}행의 계획 단가(MediaValue)를 알 수 없어 0으로 계산: ${k} (확정 큐시트의 보너스율에 이 CreKey 가 없음)`, k));
+    if (!pRows.length) W('warn', '큐시트', `${ym} 플랜 행이 없어 실송출만으로 계산합니다. 측정 안 되는 채널과 남은 일자가 빠집니다`);
+    if (excl.length) W('info', '측정 제외 채널', `실송출 파일에 없는 채널은 큐시트 그대로 씁니다 (${ymd(today)} 까지 완료, 이후 예정): ${excl.join(', ')}`);
+
+    // 6) 보너스율 재계산
+    const comb = [...pl, ...act], agg = new Map();
+    comb.forEach(x => { const v = agg.get(x.key) || { key: x.key, Channel: x.Channel, cr: x.cr, mv: 0, aSpots: 0, pSpots: 0, aMv: 0, pMv: 0 }; v.mv += x.mv; if (x.src === 'actual') { v.aSpots += x.spot; v.aMv += x.mv; } else { v.pSpots += 1; v.pMv += x.mv; } agg.set(x.key, v); });
+    const bonus = new Map();
+    agg.forEach((v, k) => { const bd = budget.get(k); v.c15 = bd ? bd.c15 : 0; v.c11 = bd ? bd.c11 : 0; v.hasBudget = !!bd; v.planBonus = pb.get(codeOf(k)); let b = v.mv / v.c15; if (!isFinite(b) || isNaN(b)) b = 0; v.bonus = b; bonus.set(k, b); });
+    const nob = [...agg.values()].filter(v => !v.hasBudget && v.aSpots);
+    if (nob.length) W('warn', '예산 없음', `미디어플랜에 예산이 없는 CreKey 의 실송출 ${nob.reduce((a, v) => a + v.aSpots, 0)}스팟은 단가 0으로 들어갑니다 (보너스·편성 외 송출이면 정상, 채널·소재 매핑 누락이면 디멘션 확인): ` + nob.map(v => `${label(v.key)} ${v.aSpots}스팟`).join(', '), nob.map(v => label(v.key)).join('\n'));
+    budget.forEach((bd, k) => { if (!agg.has(k) && bd.c15 > 0) W('warn', '예산 미소진', `예산은 있으나 실송출·큐시트 스팟이 없습니다: ${label(k)} (${Math.round(bd.c11).toLocaleString()}원 VAT포함)`); });
+
+    // 7) 출력 행
+    const tsec = !!opt.timeSec;
+    const out = comb.map(x => {
+      const b = bonus.get(x.key); let c15 = (!b || !x.spot) ? 0 : x.mv / b / x.spot; if (!isFinite(c15)) c15 = 0;
+      if (x.src === 'plan') {
+        const o = x.p; return { ...o, 'Media Cost 15%': c15, 'Media Cost': c15 * 0.85, SPOT: 1, 'Total Cost inc DTV fee': '', _remark: x.remark, _mv: x.mv, _bonus: b, _src: 'plan', _key: codeOf(x.key) };
+      }
+      const c = x.cm || {}, o = x.o, tel = s(c['Tel-No']);
+      const creativeOut = useDtv ? (dtvMap.has(x.Channel + '::' + x.cr) ? dtvMap.get(x.Channel + '::' + x.cr) : mapVal(dtvMap, x.cr)) : x.cr;
+      return {
+        Date: o.date, Time: o.sec == null ? null : hms(o.sec, tsec), 'Spot Type': o.pos ?? null, Programme: o.prog ?? null,
+        'Clock-number': c['Clock-number'] ?? null, 'Tel-No': c['Tel-No'] ?? null, Channel: x.Channel, Creative: creativeOut,
+        Dur: c.Dur ?? (o.durSec != null ? o.durSec : null), Ask: c.Ask ?? null, CTA: c.CTA ?? null, 'SMS Keyword': fixed['SMS Keyword'] != null ? fixed['SMS Keyword'] : (c['SMS Keyword'] ?? null),
+        'VO Artist': fixed['VO Artist'] != null ? fixed['VO Artist'] : '', SPOT: x.spot, 'Media Cost': c15 * 0.85, 'Media Cost 15%': c15, 'Total Cost inc DTV fee': '',
+        'Audience Rating': Math.round(x.imp / universe[1] * 100 * 1000) / 1000, Impacts: x.imp, '4059F Audience Rating': Math.round(x.timp / universe[0] * 100 * 1000) / 1000, '4059F Impacts': x.timp,
+        '구분': 'TVC', 'Matched Tel-No': ymd(o.date) + '-' + (tel || 'nan'),
+        _creativeDetail: x.cr, _sheet: '', _station: o.chRaw, _remark: '완료', _mv: x.mv, _bonus: b, _src: 'actual', _key: codeOf(x.key), _durSec: o.durSec,
+      };
+    });
+    if (Array.isArray(opt.halfExcept)) {
+      const keep = new Set(opt.halfExcept.map(x => s(x).trim()));
+      let n = 0; out.forEach(o => { if (keep.has(o.Channel)) return; n++; ['SPOT', 'Audience Rating', 'Impacts', '4059F Audience Rating', '4059F Impacts'].forEach(c => { if (o[c] !== '' && o[c] != null) o[c] = +o[c] / 2; }); });
+      W('info', '스팟 보정', `SPOT·시청률·Impacts 를 절반으로 나눈 행 ${n}개 (제외 채널: ${[...keep].join(', ') || '없음'})`);
+    }
+    const tm = v => { const m = /^(\d+):(\d+)/.exec(s(v)); return m ? +m[1] * 60 + +m[2] : 0; };
+    out.sort((a, b) => (a.Date - b.Date) || (tm(a.Time) - tm(b.Time)) || String(a.Channel).localeCompare(String(b.Channel)));
+    const keys = [...agg.values()].map(v => ({ Channel: v.Channel, Creative: v.cr + (keyMode === 'ccd' ? ' ' + v.key.split('\u0002')[1] + '초' : ''), code: codeOf(v.key), c11: v.c11, c15: v.c15, hasBudget: v.hasBudget, planBonus: v.planBonus, bonus: v.bonus, mv: v.mv, aSpots: v.aSpots, pSpots: v.pSpots, aMv: v.aMv, pMv: v.pMv,
+      cost: out.filter(o => o._key === codeOf(v.key)).reduce((a, o) => a + (o['Media Cost 15%'] || 0), 0) })).sort((a, b) => a.Channel.localeCompare(b.Channel) || a.Creative.localeCompare(b.Creative));
+    return { rows: out, keys, warnings: warn, today, excluded: excl, counts: { actual: act.length, planDone: pl.filter(x => x.remark === '완료').length, planLeft: pl.filter(x => x.remark === '예정').length }, period: daily.meta && daily.meta.period };
+  }
+
+  const api = { convertActual, parseDailyReport, convert, parseCuesheet, loadDimension, parseAvgImps, parseAvgImpsRaw, buildImps, toNum, buildMap, guessYM, normalizeTime, OUT_COLS, ymd };
   if (typeof module !== 'undefined') module.exports = api; else root.DRTV = api;
 })(this);
 
@@ -558,7 +744,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 'use strict';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const fmt = n => (n == null || n === '' || isNaN(n)) ? '' : Math.round(n).toLocaleString('ko-KR');
+const fmt = n => (n == null || n === '' || isNaN(n)) ? '' : (Math.round(n) || 0).toLocaleString('ko-KR');
 const fmt1 = (n, d = 2) => (n == null || isNaN(n)) ? '' : Number(n).toFixed(d);
 const uid36 = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const nowIso = () => new Date().toISOString();
@@ -656,7 +842,7 @@ const P = {
   factRow: (id, i) => S.base + '/ws/factrows/' + id + '_' + i,
   file: (id, i) => S.base + '/ws/files/' + id + '_' + i,
 };
-const DEFAULT_SETTINGS = { universe4059: 7873059, universeAll: 48447501, fixMultiSpot: true, tokenMonth: true, dtvCreative: true, weekdayOnly: false, impsByStation: false, keyMode: 'cc', vatDiv: 1.1, targetLabel: '4059F', fixSms: '', fixVo: '', outTemplate: 'std', dtvFee: '' };
+const DEFAULT_SETTINGS = { universe4059: 7873059, universeAll: 48447501, fixMultiSpot: true, tokenMonth: true, dtvCreative: true, weekdayOnly: false, impsByStation: false, keyMode: 'cc', vatDiv: 1.1, targetLabel: '4059F', fixSms: '', fixVo: '', outTemplate: 'std', dtvFee: '', actPhoneSlot: false, actTimeSec: false, actHalf: false, actHalfExcept: '' };
 
 /* ================= 사내 배포판: Firebase 로그인(@springnflower.com 메일 링크)과 Firestore 저장소 ================= */
 // window.DRTV_FIREBASE (firebase-config.js) 가 있을 때만 켜진다. 없으면 아티팩트 DB 또는 브라우저 저장소를 쓴다.
@@ -709,16 +895,17 @@ async function bootFirebase() {
   await Promise.all([loadScript(`https://www.gstatic.com/firebasejs/${FB_VER}/firebase-auth-compat.js`), loadScript(`https://www.gstatic.com/firebasejs/${FB_VER}/firebase-firestore-compat.js`)]);
   firebase.initializeApp(cfg);
   const auth = firebase.auth();
+  let linkErr = '';
   if (auth.isSignInWithEmailLink(location.href)) {
     let em = ''; try { em = localStorage.getItem('drtvLoginEmail') || ''; } catch (e) {}
     if (!em) em = (prompt('로그인 링크를 받은 회사 메일을 입력해 주세요') || '').trim().toLowerCase();
     try { await auth.signInWithEmailLink(em, location.href); try { localStorage.removeItem('drtvLoginEmail'); } catch (e) {} }
-    catch (e) { loginScreen('로그인 링크가 만료되었거나 이미 사용되었습니다. 다시 받아 주세요.'); }
+    catch (e) { linkErr = (e && e.code === 'auth/invalid-email') ? '로그인 링크를 받은 메일 주소가 맞지 않습니다. 다시 받아 주세요.' : '로그인 링크가 만료되었거나 이미 사용되었습니다. 링크는 한 번만 쓸 수 있고, 가장 최근에 받은 링크만 유효합니다. 다시 받아 주세요. (' + ((e && e.code) || '') + ')'; }
     history.replaceState(null, '', location.origin + location.pathname);
   }
   return new Promise(resolve => {
     auth.onAuthStateChanged(async user => {
-      if (!user) { loginScreen(''); return; }
+      if (!user) { loginScreen(linkErr); linkErr = ''; return; }
       const em = (user.email || ((user.providerData || []).find(p => p.email) || {}).email || '').toLowerCase(), viaMs = (user.providerData || []).some(p => p.providerId === 'microsoft.com');
       if (!domainOk(em) || !(user.emailVerified || viaMs)) { await auth.signOut(); loginScreen(`@${ALLOWED_DOMAIN} 메일 인증이 필요합니다.`); return; }
       const lb = document.getElementById('login'); if (lb) lb.remove(); document.querySelector('.app').style.display = '';
@@ -784,7 +971,7 @@ function renderShellEvents() {
   $('#gBrand').onchange = async e => { if (S.view === 'dim' && !(await confirmLeaveDim())) { e.target.value = S.brandId; return; } S.brandId = e.target.value; S.conv = null; render(); };
   $('#gYm').onchange = e => { S.ym = e.target.value; render(); };
 }
-const TITLES = { facts: '플랜·실송출 DB', home: '월간 현황', convert: '큐시트 변환', versions: '큐시트 DB', dash: '큐시트 대시보드', export: '납품 파일', actual: '실송출 비교', dim: '디멘션', map: '매핑 관리', brands: '브랜드 설정', arch: '구조 제안' };
+const TITLES = { facts: '플랜·실송출 DB', home: '월간 현황', convert: '큐시트 변환', versions: '큐시트 DB', dash: '큐시트 대시보드', export: '납품 파일', actual: '실송출', dim: '디멘션', map: '매핑 관리', brands: '브랜드 설정', arch: '구조 제안' };
 function render() {
   $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
   $('#vtitle').textContent = TITLES[S.view];
@@ -837,12 +1024,12 @@ async function saveImps(raw, fileName, bid) {
 }
 
 /* ================= 큐시트 행 저장(압축) ================= */
-const SP_COLS = ['Date', 'Time', 'Spot Type', 'Programme', 'Clock-number', 'Tel-No', 'Channel', 'Creative', 'Dur', 'Ask', 'CTA', 'SMS Keyword', 'Media Cost 15%', 'Audience\u00a0Rating', 'Impacts', '4059F Audience Rating', '4059F Impacts', '_creativeDetail', '_sheet', '_station'];
+const SP_COLS = ['Date', 'Time', 'Spot Type', 'Programme', 'Clock-number', 'Tel-No', 'Channel', 'Creative', 'Dur', 'Ask', 'CTA', 'SMS Keyword', 'Media Cost 15%', 'Audience\u00a0Rating', 'Impacts', '4059F Audience Rating', '4059F Impacts', '_creativeDetail', '_sheet', '_station', '_unit', '_remark', '_mv', '_bonus', '_src', '_spot'];
 const CHUNK = 300;
-function packRows(rows) { return rows.map(o => SP_COLS.map(c => c === 'Date' ? DRTV.ymd(o.Date) : (o[c] === undefined ? null : o[c]))); }
+function packRows(rows) { return rows.map(o => SP_COLS.map(c => c === 'Date' ? DRTV.ymd(o.Date) : c === '_spot' ? (o.SPOT === 1 || o.SPOT == null ? null : o.SPOT) : (o[c] === undefined ? null : o[c]))); }
 function unpackRows(arr) {
   return arr.map(r => { const o = {}; SP_COLS.forEach((c, i) => o[c] = r[i]); o.Date = new Date(o.Date + 'T00:00:00Z');
-    const c15 = o['Media Cost 15%']; o['Media Cost'] = c15 == null ? null : c15 * 0.85; o['SPOT'] = 1; o['VO Artist'] = ''; o['Total Cost inc DTV fee'] = ''; o['구분'] = 'TVC';
+    const c15 = o['Media Cost 15%']; o['Media Cost'] = c15 == null ? null : c15 * 0.85; o['SPOT'] = o._spot != null ? o._spot : 1; o['VO Artist'] = ''; o['Total Cost inc DTV fee'] = ''; o['구분'] = 'TVC';
     o['Matched Tel-No'] = r[0] + '-' + (o['Tel-No'] || 'nan'); return o; });
 }
 async function loadSpots(u) {
@@ -963,6 +1150,12 @@ function vBrands() {
      <label class="note"><input type="checkbox" data-k="dtvCreative" data-b="${b.id}" ${s.dtvCreative ? 'checked' : ''}> 납품 소재명 변환</label>
      <label class="note"><input type="checkbox" data-k="impsByStation" data-b="${b.id}" ${s.impsByStation ? 'checked' : ''}> 패키지 시청률 실제 송출 채널 기준</label>
      <label class="note"><input type="checkbox" data-k="weekdayOnly" data-b="${b.id}" ${s.weekdayOnly ? 'checked' : ''}> 평일만 송출 검사</label>
+    </div>
+    <div class="row" style="margin-top:10px;gap:16px;padding-top:10px;border-top:1px solid var(--line)"><b style="font-size:12.5px">실송출 변환</b>
+     <label class="note"><input type="checkbox" data-k="actPhoneSlot" data-b="${b.id}" ${s.actPhoneSlot ? 'checked' : ''}> 평일 9~19시대 밖 Phone 소재 → Search 소재</label>
+     <label class="note"><input type="checkbox" data-k="actTimeSec" data-b="${b.id}" ${s.actTimeSec ? 'checked' : ''}> 송출 시각 초까지 (HH:MM:SS)</label>
+     <label class="note"><input type="checkbox" data-k="actHalf" data-b="${b.id}" ${s.actHalf ? 'checked' : ''}> SPOT·시청률 절반 보정</label>
+     <label class="note">보정 제외 채널 <input data-k="actHalfExcept" data-b="${b.id}" value="${esc(s.actHalfExcept || '')}" placeholder="예: BBS" style="width:120px"></label>
     </div></div>`; };
   $('#view').innerHTML = `<div class="card"><h2>브랜드 설정</h2><p class="lead">작업 순서상 가장 먼저 하는 단계입니다. 브랜드마다 다른 규칙(CreKey 구성, 영세율, 시청률 타겟, 고정값, 납품 양식)은 코드가 아니라 여기 설정으로 둡니다. 브랜드 노트북에서 확인한 규칙은 "프로필 불러오기"로 한 번에 채울 수 있습니다. 프로필은 프로필 파일(.json)로 가져와 사내 DB에 보관합니다.</p>
    <div class="row"><input type="text" id="nbName" placeholder="브랜드 이름" style="width:200px"><select id="nbPreset"><option value="">프로필 없이</option>${Object.entries(allPresets()).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join('')}</select><button class="pri" id="nbAdd">추가</button><label class="drop" style="padding:6px 12px;display:inline-block;margin-left:auto"><input type="file" id="prIn" accept=".json"><b style="display:inline;font-weight:500">프로필 파일 가져오기</b></label><span class="note">등록된 프로필 ${Object.keys(allPresets()).length}개</span></div></div>
@@ -970,7 +1163,7 @@ function vBrands() {
    ${S.ws.brands.length ? '<div class="row" style="position:sticky;bottom:12px"><button class="pri" id="bSave">설정 저장</button><span class="note">"평일만 송출 검사"를 켜면 주말 스팟을 오류로 표시합니다.</span></div>' : '<div class="card"><div class="empty">아직 브랜드가 없습니다.</div></div>'}`;
   $('#nbAdd').onclick = async () => { const n = $('#nbName').value.trim(); if (!n) return; const pr = allPresets()[$('#nbPreset').value]; const b = { id: uid36('b'), name: n, settings: { ...DEFAULT_SETTINGS, ...(pr ? pr.s : {}) }, createdAt: nowIso() }; S.ws.brands.push(b); await saveWs(); S.brandId = b.id; fillGlobals(); toast(n + ' 추가'); render(); };
   $('#prIn').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()); const pr = j.presets || j; if (typeof pr !== 'object') throw new Error('형식 오류'); S.ws.presets = Object.assign({}, S.ws.presets || {}, pr); await saveWs(); toast(`프로필 ${Object.keys(pr).length}개를 가져왔습니다`); vBrands(); } catch (err) { toast('프로필 파일을 읽지 못했습니다: ' + err.message); } };
-  $$('[data-preset]').forEach(sel => sel.onchange = () => { const pr = allPresets()[sel.value]; if (!pr) return; const box = $(`[data-bc="${sel.dataset.preset}"]`); Object.entries(pr.s).forEach(([k, v]) => { const el = box.querySelector(`[data-k="${k}"]`); if (el) el.value = v; }); toast(`${pr.label} 값을 채웠습니다. 설정 저장을 눌러야 반영됩니다`); });
+  $$('[data-preset]').forEach(sel => sel.onchange = () => { const pr = allPresets()[sel.value]; if (!pr) return; const box = $(`[data-bc="${sel.dataset.preset}"]`); Object.entries(pr.s).forEach(([k, v]) => { const el = box.querySelector(`[data-k="${k}"]`); if (el) { if (el.type === 'checkbox') el.checked = !!v; else el.value = v; } }); toast(`${pr.label} 값을 채웠습니다. 설정 저장을 눌러야 반영됩니다`); });
   const bs = $('#bSave'); if (bs) bs.onclick = async () => {
     $$('#view [data-b]').forEach(i => { const b = S.ws.brands.find(x => x.id === i.dataset.b); if (!b) return; const k = i.dataset.k;
       if (k === 'name') b.name = i.value.trim() || b.name;
@@ -1046,7 +1239,7 @@ function dimGrid(bid, d, tab) {
       <button class="sm" id="dAdd">행 추가</button><button class="sm" id="dExp">저장된 디멘션 xlsx 내려받기</button></div>
       <datalist id="dl-std-ch">${stdCh.map(v => `<option value="${esc(v)}">`).join('')}</datalist><datalist id="dl-std-cre">${stdCre.map(v => `<option value="${esc(v)}">`).join('')}</datalist>
       <div class="tbl"><table><thead><tr>${conf.ym ? '<th>CreKey (표준)</th>' : ''}${conf.cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>상태</th><th></th></tr></thead><tbody>
-      ${idx.map(i => { const r = data[i], del = DW.del.has(r), pr = problem(r), add = DW.added.has(r); return `<tr data-i="${i}" class="${pr ? 'bad' : DW.dirty.has(r) || del ? 'dirty' : ''}" style="${del ? 'opacity:.45;text-decoration:line-through' : ''}" title="${esc(pr)}">${conf.ym ? `<td style="font-size:11.5px;font-weight:600;max-width:260px;overflow:hidden;text-overflow:ellipsis" title="원문 CreKey: ${esc(String(r[1]) + String(r[2]))}">${esc((chMap.get(String(r[1])) || r[1]) + (creMap.get((chMap.get(String(r[1])) || r[1]) + '::' + r[2]) || creMap.get(String(r[2])) || r[2]))}</td>` : ''}${conf.cols.map((c, j) => `<td><input data-j="${j}" value="${esc(r[j])}" ${listFor(c) ? `list="${listFor(c)}"` : ''} ${del ? 'disabled' : ''} ${NUM.includes(c) ? 'style="text-align:right"' : ''}></td>`).join('')}
+      ${idx.map(i => { const r = data[i], del = DW.del.has(r), pr = problem(r), add = DW.added.has(r); return `<tr data-i="${i}" class="${pr ? 'bad' : DW.dirty.has(r) || del ? 'dirty' : ''}" style="${del ? 'opacity:.45;text-decoration:line-through' : ''}" title="${esc(pr)}">${conf.ym ? `<td style="font-size:11.5px;font-weight:600;max-width:260px;overflow:hidden;text-overflow:ellipsis" title="원문 CreKey: ${esc(String(r[1]) + String(r[2]))}">${esc((chMap.get(String(r[1])) || r[1]) + (creMap.get((chMap.get(String(r[1])) || r[1]) + '::' + r[2]) || creMap.get(String(r[2])) || r[2]))}${(brand().settings.keyMode || 'cc') === 'ccd' ? `<span style="color:${String(r[5] ?? '').trim() === '' ? 'var(--err)' : 'var(--sub)'}"> · ${String(r[5] ?? '').trim() === '' ? '초수 빈칸' : esc(String(Number(/\d+(?:\.\d+)?/.exec(String(r[5])) || NaN) || r[5])) + '초'}</span>` : ''}</td>` : ''}${conf.cols.map((c, j) => `<td><input data-j="${j}" value="${esc(r[j])}" ${listFor(c) ? `list="${listFor(c)}"` : ''} ${del ? 'disabled' : ''} ${NUM.includes(c) ? 'style="text-align:right"' : ''}></td>`).join('')}
         <td>${del ? '<span class="pill err">삭제 예정</span>' : pr ? `<span class="pill err" title="${esc(pr)}">확인</span>` : add ? '<span class="pill warn">추가</span>' : DW.dirty.has(r) ? '<span class="pill warn">수정</span>' : ''}</td>
         <td style="white-space:nowrap">${del ? `<button class="sm" data-rs="${i}">복원</button>` : `<button class="sm" data-dup="${i}">복제</button> <button class="sm danger" data-rm="${i}">삭제</button>`}</td></tr>`; }).join('') || `<tr><td colspan="${conf.cols.length + (conf.ym ? 3 : 2)}" class="empty">행이 없습니다</td></tr>`}
       </tbody></table></div>${nProb ? '<p class="note" style="margin-top:6px">붉은 행에 마우스를 올리면 이유가 보입니다. 확인 필요 행이 있어도 저장은 되지만, 변환 결과가 틀어질 수 있습니다.</p>' : ''}`;
@@ -1424,10 +1617,10 @@ async function vFacts() {
     <div class="tabs">${['plan', 'actual'].map(k => `<button data-fk="${k}" class="${factKind === k ? 'on' : ''}">${KIND_NAME[k]} DB</button>`).join('')}</div>
     ${(() => { if (factKind !== 'plan') return ''; const miss = S.uploads.filter(u => u.brandId === b.id && u.status === 'confirmed' && (u.kind || 'plan') === 'plan' && !all.some(x => x.ym === u.ym && x.source && x.source.uploadId === u.id)); return miss.length ? `<div class="row" style="margin-bottom:12px;padding:10px 12px;border-radius:8px;background:var(--warn-soft)"><b style="font-size:13px">확정됐지만 플랜 DB에 반영되지 않은 버전 ${miss.length}개</b><span class="note">${miss.map(u => `${u.ym} v${u.version}`).join(', ')} · 플랜 DB 기능이 생기기 전에 확정한 버전입니다</span><button class="sm pri" id="fkBack" style="margin-left:auto">플랜 DB에 반영</button></div>` : ''; })()}
     ${all.length ? `<div class="tbl"><table><thead><tr><th><input type="checkbox" id="fkAll" ${all.length && all.every(x => factSel.has(x.id)) ? 'checked' : ''} aria-label="전체 선택"></th><th>월</th><th class="n">행(스팟)</th><th class="n">Media Cost 15%</th><th class="n">Impacts</th><th>출처</th><th>마지막 교체 (KST)</th><th></th></tr></thead><tbody>
-      ${all.map(x => `<tr><td><input type="checkbox" data-fs="${x.id}" ${factSel.has(x.id) ? 'checked' : ''}></td><td><b>${x.ym}</b></td><td class="n">${x.rows.toLocaleString()}</td><td class="n">${fmt(x.c15)}</td><td class="n">${fmt(x.impacts)}</td><td style="font-size:12px">${x.source && x.source.type === 'cuesheet' ? `큐시트 v${x.source.version} · ${esc(x.source.file || '')}` : x.source && x.source.type === 'import' ? `가져오기 · ${esc(x.source.file || '')}` : ''}</td><td>${kst(x.replacedAt)}</td><td style="white-space:nowrap"><button class="sm" data-fh="${x.id}">이력</button> <button class="sm" data-fv="${x.id}">행 보기</button> <button class="sm danger" data-fd="${x.id}">월 삭제</button></td></tr>`).join('')}
+      ${all.map(x => `<tr><td><input type="checkbox" data-fs="${x.id}" ${factSel.has(x.id) ? 'checked' : ''}></td><td><b>${x.ym}</b></td><td class="n">${x.rows.toLocaleString()}</td><td class="n">${fmt(x.c15)}</td><td class="n">${fmt(x.impacts)}</td><td style="font-size:12px">${x.source && x.source.type === 'cuesheet' ? `큐시트 v${x.source.version} · ${esc(x.source.file || '')}` : x.source && x.source.type === 'import' ? `가져오기 · ${esc(x.source.file || '')}` : x.source && x.source.type === 'daily' ? `실송출 변환 · ${esc(x.source.file || '')} (${esc(x.source.until || '')}까지)` : ''}</td><td>${kst(x.replacedAt)}</td><td style="white-space:nowrap"><button class="sm" data-fh="${x.id}">이력</button> <button class="sm" data-fv="${x.id}">행 보기</button> <button class="sm danger" data-fd="${x.id}">월 삭제</button></td></tr>`).join('')}
       <tr style="background:var(--soft)"><td></td><td><b>합계</b></td><td class="n"><b>${all.reduce((a, x) => a + x.rows, 0).toLocaleString()}</b></td><td class="n"><b>${fmt(all.reduce((a, x) => a + x.c15, 0))}</b></td><td class="n">${fmt(all.reduce((a, x) => a + x.impacts, 0))}</td><td colspan="3"></td></tr></tbody></table></div>
       <div class="row" style="margin-top:10px"><button class="pri" id="fkExp" ${factSel.size ? '' : 'disabled'}>선택한 월 내려받기 (${factSel.size}개월, Cue sheet 23컬럼)</button><button id="fkCopy" ${factSel.size ? '' : 'disabled'}>선택한 월 붙여넣기용 복사</button></div>`
-    : `<div class="empty">${KIND_NAME[factKind]} DB가 비어 있습니다. ${factKind === 'plan' ? '큐시트 버전을 확정하거나, 아래에서 기존 Planned Media 파일을 가져와 주세요.' : '아래에서 기존 Actual Cue sheet를 가져올 수 있습니다. 실송출 변환은 코드를 받으면 연결합니다.'}</div>`}
+    : `<div class="empty">${KIND_NAME[factKind]} DB가 비어 있습니다. ${factKind === 'plan' ? '큐시트 버전을 확정하거나, 아래에서 기존 Planned Media 파일을 가져와 주세요.' : '실송출 비교 메뉴에서 실송출 파일(닐슨 데일리 리포트)을 변환해 저장하거나, 아래에서 기존 Actual Cue sheet를 가져올 수 있습니다.'}</div>`}
   </div><div id="fkOut"></div>
   <div class="card"><h2>기존 ${KIND_NAME[factKind]} 로우 가져오기</h2><p class="lead">이미 쌓아 둔 ${factKind === 'plan' ? 'Planned' : 'Actual'} Cue sheet(예: ${esc(b.name)} Planned Media 파일)를 넣으면 월별로 나눠 보여 주고, 고른 월만 ${KIND_NAME[factKind]} DB에 넣습니다. 이미 있는 월은 월 전체 교체됩니다.</p>
    <label class="drop" id="fkDrop"><input type="file" accept=".xlsx,.xls"><b>Cue sheet 파일 넣기</b><small>머리행에 Date, Channel, Creative 가 있는 시트를 찾습니다</small></label><div id="fkImp" style="margin-top:10px"></div></div>`;
@@ -1515,7 +1708,7 @@ async function actualCompareHtml(b) {
   const agg = rows => { const m = {}; rows.forEach(o => { const v = m[o.Channel] = m[o.Channel] || { n: 0, c: 0, imp: 0 }; v.n++; v.c += o['Media Cost 15%'] || 0; v.imp += +o.Impacts || 0; }); return m; };
   const P2 = agg(pr), A2 = agg(ar), chs = [...new Set([...Object.keys(P2), ...Object.keys(A2)])].sort();
   const z = { n: 0, c: 0, imp: 0 };
-  return `<div class="card"><h2>${ym} 플랜 DB ↔ 실송출 DB 요약</h2><p class="lead">채널 단위 합계 비교입니다. 스팟 단위 판정(정상·시간 변경·미송출 등)은 실송출 변환 코드를 받으면 연결합니다.</p>
+  return `<div class="card"><h2>${ym} 플랜 DB ↔ 실송출 DB 요약</h2><p class="lead">채널 단위 합계 비교입니다. 실송출 DB에는 실송출 행과 함께 측정 제외 채널·남은 일자의 큐시트 행(예정)이 들어 있습니다. 스팟 단위 판정(정상·시간 변경·미송출)은 다음 단계입니다.</p>
    <div class="tbl"><table><thead><tr><th>채널</th><th class="n">플랜 스팟</th><th class="n">실송출 스팟</th><th class="n">이행률</th><th class="n">플랜 Cost 15%</th><th class="n">실송출 Cost 15%</th><th class="n">차이</th><th class="n">플랜 Impacts</th><th class="n">실송출 Impacts</th></tr></thead><tbody>
    ${chs.map(c => { const p = P2[c] || z, a = A2[c] || z; return `<tr class="${p.n && a.n / p.n < 0.95 ? 'bad' : ''}"><td>${esc(c)}</td><td class="n">${p.n}</td><td class="n">${a.n}</td><td class="n">${p.n ? Math.round(a.n / p.n * 100) + '%' : '-'}</td><td class="n">${fmt(p.c)}</td><td class="n">${fmt(a.c)}</td><td class="n">${fmt(a.c - p.c)}</td><td class="n">${fmt(p.imp)}</td><td class="n">${fmt(a.imp)}</td></tr>`; }).join('')}
    <tr style="background:var(--soft)"><td><b>합계</b></td><td class="n"><b>${pr.length}</b></td><td class="n"><b>${ar.length}</b></td><td class="n">${pr.length ? Math.round(ar.length / pr.length * 100) + '%' : '-'}</td><td class="n">${fmt(pi.c15)}</td><td class="n">${fmt(ai.c15)}</td><td class="n">${fmt(ai.c15 - pi.c15)}</td><td class="n">${fmt(pi.impacts)}</td><td class="n">${fmt(ai.impacts)}</td></tr></tbody></table></div></div>`;
@@ -2084,37 +2277,97 @@ function spotScheduleWb(rows) {
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Spot Schedule'); return wb;
 }
 
-/* ================= 화면: 실송출 비교 (자리만, 변환 코드 연결 예정) ================= */
+/* ================= 화면: 실송출 (닐슨 데일리 리포트 → Actual Cue sheet, 보너스율 재계산) ================= */
+let actFilter = { ch: '', rm: '', w: 'all' };
+async function actualPlanFor(b, ym) {
+  const list = S.factIdx || await factIndexList();
+  const fx = list.find(x => x.id === `plan_${b.id}_${ymCode(ym)}`);
+  let rows = null, src = '', up = null;
+  if (fx) { rows = (S.factCache && S.factCache[fx.id]) || await loadFactRows(fx); S.factCache = S.factCache || {}; S.factCache[fx.id] = rows; src = `플랜 DB ${rows.length.toLocaleString()}행`; if (fx.source && fx.source.uploadId) up = S.uploads.find(u => u.id === fx.source.uploadId) || null; }
+  if (!up) up = brandUploads(b.id, ym).find(u => u.status === 'confirmed') || null;
+  if (!rows && up) { rows = await loadSpots(up); src = `큐시트 v${up.version} ${rows.length.toLocaleString()}행`; }
+  const bonusByCode = new Map(((up && up.bonusRows) || []).map(x => [String(x['코드']), +x['보너스율']]));
+  return { rows: rows || [], bonusByCode, src: src || '없음', up };
+}
+function runActual() {
+  const b = brand(), st = b.settings, A = S.act;
+  const dim = dimForEngine(S.dims[b.id]);
+  const res = DRTV.convertActual({ daily: A.daily, dim, ym: S.ym, plan: A.plan, opt: { keyMode: st.keyMode || 'cc', vatDiv: st.vatDiv || 1.1, target: st.targetLabel || '4059F', universe: [st.universe4059, st.universeAll], dtvCreative: st.dtvCreative, phoneSlot: !!st.actPhoneSlot, timeSec: !!st.actTimeSec, halfExcept: st.actHalf ? String(st.actHalfExcept || '').split(',').map(x => x.trim()).filter(Boolean) : null, fixed: Object.fromEntries(Object.entries({ 'SMS Keyword': st.fixSms, 'VO Artist': st.fixVo }).filter(([, v]) => v != null && v !== '')) } });
+  applyFinal(res.rows, finalMap(S.dims[b.id] || {}), st.dtvCreative !== false);
+  A.res = res; A.ym = S.ym; A.at = nowIso();
+}
 function vActual() {
-  const b = brand(); const plan = activeUpload(b.id, S.ym);
-  setTimeout(async () => { const h = await actualCompareHtml(b); const box = document.createElement('div'); box.innerHTML = h; const v = $('#view'); if (S.view === 'actual' && v) v.insertBefore(box, v.children[1] || null); }, 0);
-  const kpi = (v, l) => `<div class="kpi"><div style="${v === '-' ? 'color:var(--sub)' : ''}">${v}</div><span>${l}</span></div>`;
+  const b = brand(), d = S.dims[b.id];
+  const A = S.act && S.act.bid === b.id ? S.act : null;
   $('#view').innerHTML = `
-  <div class="card"><h2>${esc(b.name)} ${S.ym} 계획 대비 실송출</h2><p class="lead">매체사 실송출(방송 완료) 자료를 넣으면 실송출 큐시트로 변환해 DB에 쌓고, 확정된 계획 큐시트와 스팟 단위로 맞춰 봅니다. 지금은 화면과 데이터 자리만 잡아 둔 상태이고, 변환 코드를 받으면 연결합니다.</p>
+  <div class="card"><h2>${esc(b.name)} ${S.ym} 실송출 변환</h2><p class="lead">닐슨 데일리 리포트(포스트바이, 개인과 브랜드 타겟)를 넣으면 실송출 행에 클락넘버·전화번호를 붙이고, 남은 큐시트와 합쳐 CreKey별 보너스율을 다시 계산합니다. 스팟 단가는 MediaValue ÷ 새 보너스율이라 CreKey별 Cost 15% 합계가 예산과 같아집니다. 결과는 Planned Cue sheet와 같은 납품 양식으로 내려받습니다.</p>
    <div class="grid2">
-    <div class="card" style="margin:0"><b>계획 큐시트</b><p class="note" style="margin:6px 0 0">${plan ? `${plan.status === 'confirmed' ? '확정' : '초안'} v${plan.version} · ${esc(plan.file)} · ${plan.totals.spots.toLocaleString()}스팟 · Cost 15% ${fmt(plan.totals.c15)}` : '이 월의 계획 큐시트 버전이 없습니다'}</p></div>
-    <label class="drop" style="opacity:.6;cursor:not-allowed" title="변환 코드 연결 후 사용"><b>실송출 파일 넣기 (준비 중)</b><small>매체사 실송출 결과 → Actual Cue sheet 형식으로 변환 예정</small></label>
-   </div></div>
-  <div class="kpis">${kpi(plan ? plan.totals.spots.toLocaleString() : '-', '계획 스팟')}${kpi('-', '실송출 스팟')}${kpi('-', '정상 송출')}${kpi('-', '시간·프로그램 변경')}${kpi('-', '미송출')}${kpi('-', '추가 송출 (보너스 등)')}${kpi('-', '계획 대비 Cost 차이')}</div>
-  <div class="card"><h2>비교 화면 구성 (예정)</h2><p class="lead">계획과 실송출을 같은 스팟 테이블에 두고 아래 순서로 맞춥니다. 판정 기준은 받는 코드와 실송출 자료 형식을 보고 확정합니다.</p>
-   <div class="tbl" style="max-height:none"><table><thead><tr><th>판정</th><th>기준 (초안)</th><th>보여 줄 것</th></tr></thead><tbody>
-    <tr><td><span class="pill ok">정상 송출</span></td><td>같은 채널, 일자, 클락넘버(또는 전화번호), 프로그램, 형태이고 시간 차이가 허용 범위 안</td><td>채널별 이행률</td></tr>
-    <tr><td><span class="pill warn">시간 변경</span></td><td>나머지는 같고 계획 시각과 실송출 시각 차이가 허용 범위 밖</td><td>계획 시각, 실송출 시각, 차이(분)</td></tr>
-    <tr><td><span class="pill warn">프로그램 변경</span></td><td>같은 채널·일자·소재인데 프로그램이나 형태가 다름</td><td>계획 프로그램 → 실송출 프로그램</td></tr>
-    <tr><td><span class="pill err">미송출</span></td><td>계획에는 있으나 짝이 되는 실송출이 없음</td><td>미송출 목록, 대체 편성 필요 여부</td></tr>
-    <tr><td><span class="pill no">추가 송출</span></td><td>실송출에만 있음 (보너스, 대체 편성)</td><td>추가 스팟 목록, 시청률 기여</td></tr>
-    <tr><td><span class="pill no">소재 변경</span></td><td>같은 슬롯인데 클락넘버가 다름</td><td>콜센터 매칭(일자+전화번호) 영향 경고</td></tr>
-   </tbody></table></div>
-   <p class="note" style="margin-top:8px">화면 구성 예정: 채널 탭별 계획/실송출 겹쳐 보기(같은 편성표에 계획 칸과 실송출 칸), 일자별 이행률, 판정별 목록과 xlsx 내려받기, 실송출 확정 시 DTV Actual Cue sheet 붙여넣기용 로우 생성.</p></div>
-  <div class="card prose"><h2>연결할 때 필요한 것</h2>
-   <ul>
-    <li><b>실송출 원본 파일</b>: 매체사가 주는 송출 결과 1개월분 (채널별로 양식이 다르면 각 1개씩)</li>
-    <li><b>현재 변환 코드</b>: 실송출 → Actual Cue sheet 로 만드는 노트북 또는 스크립트</li>
-    <li><b>DTV Actual Cue sheet 예시</b>: 이미 받은 Planned Media 파일 안의 "Actual Cue sheet" 시트가 Planned Cue sheet 와 같은 23컬럼 구조인 것을 확인했습니다. 실송출 시각은 초 단위(09:13:14)로 들어가 있습니다.</li>
-    <li><b>판정 기준 확인</b>: 시간 차이 허용 범위(분), 보너스 스팟을 비용에 어떻게 반영하는지</li>
-   </ul>
-   <h3>DB 자리</h3>
-   <ul><li>큐시트 버전에 종류(plan / actual)를 두고, 실송출 버전은 어느 계획 버전과 비교했는지 연결합니다. 이번 업데이트부터 새로 저장하는 계획 버전에는 종류 값이 들어갑니다. 이미 저장된 버전은 계획으로 간주합니다.</li><li>비교 결과는 스팟별 판정을 따로 저장해 대시보드와 DOSE 마감리포트가 같이 씁니다.</li></ul></div>`;
+    <div class="card" style="margin:0"><b>기준 큐시트 (${S.ym})</b><p class="note" style="margin:6px 0 0" id="acPlan">불러오는 중</p></div>
+    <label class="drop" id="acDrop"><input type="file" accept=".xlsx,.xls"><b>실송출 파일 넣기</b><small>${A ? esc(A.file) + ' · ' + esc((A.daily.meta && A.daily.meta.period) || '') : '닐슨 데일리 리포트 xlsx (머리행: 타겟, 일자, 채널, CopyLine …)'}</small></label>
+   </div>
+   ${!d ? '<p class="note" style="color:var(--err)">이 브랜드 디멘션이 없습니다. 디멘션을 먼저 넣어 주세요.</p>' : ''}
+   <p class="note" style="margin:8px 0 0">브랜드 설정 › 실송출 변환: Phone→Search ${b.settings.actPhoneSlot ? '켬' : '끔'} · 시각 ${b.settings.actTimeSec ? 'HH:MM:SS' : 'HH:MM'} · 절반 보정 ${b.settings.actHalf ? `켬 (제외 ${esc(b.settings.actHalfExcept || '없음')})` : '끔'}</p></div>
+  <div id="acOut"></div>`;
+  (async () => { const p = await actualPlanFor(b, S.ym); const el = $('#acPlan'); if (el) el.innerHTML = `${esc(p.src)}${p.up ? ` · 계획 보너스율: 확정 v${p.up.version}` : ' · <span style="color:var(--err)">확정 큐시트가 없어 계획 단가를 알 수 없음</span>'}`; })();
+  const el = $('#acDrop'), inp = el.querySelector('input');
+  const take = async f => {
+    if (!d) { toast('디멘션을 먼저 넣어 주세요'); return; }
+    try {
+      toast('파일을 읽는 중'); const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+      const daily = DRTV.parseDailyReport(XLSX, wb);
+      S.act = { bid: b.id, file: f.name, daily, plan: await actualPlanFor(b, S.ym) };
+      runActual(); vActual();
+    } catch (e) { toast('변환 실패: ' + e.message); console.error(e); }
+  };
+  inp.onchange = () => inp.files[0] && take(inp.files[0]);
+  el.ondragover = e => { e.preventDefault(); el.classList.add('over'); }; el.ondragleave = () => el.classList.remove('over'); el.ondrop = e => { e.preventDefault(); el.classList.remove('over'); e.dataTransfer.files[0] && take(e.dataTransfer.files[0]); };
+  if (A && A.ym !== S.ym) { (async () => { try { A.plan = await actualPlanFor(b, S.ym); runActual(); drawActual(); } catch (e) { $('#acOut').innerHTML = `<div class="card"><b>${esc(S.ym)} 변환 실패</b><p class="note">${esc(e.message)}</p></div>`; } })(); }
+  else if (A && A.res) drawActual();
+  setTimeout(async () => { const h = await actualCompareHtml(b); const box = document.createElement('div'); box.innerHTML = h; const v = $('#view'); if (S.view === 'actual' && v) v.appendChild(box); }, 0);
+}
+function actualSheets(r, b) {
+  const sp = outSpec(), DOWK = ['일', '월', '화', '수', '목', '금', '토'];
+  const ana = r.rows.map(o => { const row = {}; sp.cols.forEach(c => { const v = outVal(o, c, sp, true); row[c] = v == null ? '' : v; }); const h = parseInt(String(o.Time || ''), 10);
+    Object.assign(row, { DOW: DOWK[o.Date.getUTCDay()], TimeBand: isNaN(h) ? '' : String(h).padStart(2, '0') + '시대', 년: o.Date.getUTCFullYear(), 월: String(o.Date.getUTCMonth() + 1).padStart(2, '0') + '월', 연월: ymOfDate(o.Date), 일: String(o.Date.getUTCDate()).padStart(2, '0') + '일', MediaValue: o._mv, Remark: o._remark, BonusRate: o._bonus, 원천: o._src === 'actual' ? '실송출' : '큐시트', '송출 채널(원문)': o._src === 'actual' ? o._station : '' }); return row; });
+  const bon = r.keys.map(k => ({ Channel: k.Channel, Creative: k.Creative, 코드: k.code, 'Media Cost 1.1': k.c11, 'Media Cost 15%': k.c15, '계획 보너스율': k.planBonus ?? '', '실송출 스팟': k.aSpots, '큐시트 스팟': k.pSpots, 'Media Values': k.mv, 보너스율: k.bonus, 'Cost 15% 합계': k.cost, YM: S.ym }));
+  return { ana, bon };
+}
+function drawActual() {
+  const b = brand(), r = S.act.res, box = $('#acOut'); if (!box) return;
+  const cnt = { all: r.warnings.length, error: 0, warn: 0, info: 0 }; r.warnings.forEach(w => cnt[w.level]++);
+  const c15 = r.rows.reduce((a, o) => a + (o['Media Cost 15%'] || 0), 0), bud = r.keys.filter(k => k.cost > 0 || k.aSpots || k.pSpots).reduce((a, k) => a + (k.c15 || 0), 0);
+  const kpi = (v, l, cls) => `<div class="kpi"><div style="${cls || ''}">${v}</div><span>${l}</span></div>`;
+  const lab = { all: '전체', error: '오류', warn: '주의', info: '참고' };
+  const ws = r.warnings.filter(w => actFilter.w === 'all' || w.level === actFilter.w);
+  const chs = [...new Set(r.rows.map(o => o.Channel))].sort(), sp = outSpec(), cols = sp.cols;
+  const list = r.rows.filter(o => (!actFilter.ch || o.Channel === actFilter.ch) && (!actFilter.rm || (actFilter.rm === 'act' ? o._src === 'actual' : o._src === 'plan' && o._remark === actFilter.rm)));
+  const cell = (o, c) => { const v = outVal(o, c, sp, true); if (v == null || v === '') return ['', '']; if (typeof v === 'number') { const dg = /Rating|GRP/.test(c) ? 3 : Number.isInteger(v) ? 0 : 2; return [v.toLocaleString('ko-KR', { minimumFractionDigits: dg, maximumFractionDigits: dg }), 'n']; } return [v, '']; };
+  const have = (S.factIdx || []).find(x => x.id === `actual_${b.id}_${ymCode(S.ym)}`);
+  box.innerHTML = `
+  <div class="kpis">${kpi(r.counts.actual.toLocaleString(), '실송출 행 (완료)')}${kpi(r.counts.planDone.toLocaleString(), '측정 제외 채널 큐시트 (완료)')}${kpi(r.counts.planLeft.toLocaleString(), `남은 큐시트 (${DRTV.ymd(r.today).slice(5)} 이후 예정)`)}${kpi(fmt(c15), 'Cost 15% 합계')}${kpi(fmt(bud), '해당 CreKey 예산 15%', Math.abs(c15 - bud) > 1 ? 'color:var(--warn)' : '')}${kpi(cnt.error, '오류', cnt.error ? 'color:var(--err)' : '')}</div>
+  <div class="card"><h2>점검</h2>
+   <div class="tabs">${['all', 'error', 'warn', 'info'].map(k => `<button data-aw="${k}" class="${actFilter.w === k ? 'on' : ''}">${lab[k]} ${cnt[k]}</button>`).join('')}</div>
+   ${ws.length ? `<ul class="wl">${ws.map(w => `<li class="${w.level}"><em>${esc(w.type)}</em><span>${esc(w.msg)}</span></li>`).join('')}</ul>` : '<p class="note">없습니다.</p>'}
+   <p class="note" style="margin-top:8px">실송출 파일 기간 ${esc(r.period || '-')} · 마지막 실송출일 ${DRTV.ymd(r.today)}${r.excluded.length ? ` · 측정 제외 채널(큐시트 그대로): ${esc(r.excluded.join(', '))}` : ''}</p></div>
+  <div class="card"><h2>CreKey별 보너스율 재계산</h2><p class="lead">새 보너스율 = (실송출 MediaValue + 남은 큐시트 MediaValue) ÷ 예산 15%. 예산이 없는 CreKey는 단가 0입니다.</p>
+   <div class="tbl" style="max-height:420px"><table><thead><tr><th>Channel</th><th>Creative</th><th class="n">예산 15%</th><th class="n">계획 보너스율</th><th class="n">새 보너스율</th><th class="n">실송출 스팟</th><th class="n">큐시트 스팟</th><th class="n">MediaValue</th><th class="n">Cost 15% 합계</th></tr></thead><tbody>
+   ${r.keys.map(k => `<tr class="${!k.hasBudget && k.aSpots ? 'bad' : ''}"><td>${esc(k.Channel)}</td><td>${esc(k.Creative)}</td><td class="n">${k.hasBudget ? fmt(k.c15) : '<span class="pill warn">예산 없음</span>'}</td><td class="n">${k.planBonus != null ? fmt1(k.planBonus) : '-'}</td><td class="n"><b>${fmt1(k.bonus)}</b></td><td class="n">${k.aSpots.toLocaleString()}</td><td class="n">${k.pSpots.toLocaleString()}</td><td class="n">${fmt(k.mv)}</td><td class="n">${fmt(k.cost)}</td></tr>`).join('')}
+   </tbody></table></div></div>
+  <div class="card"><h2>Actual Cue sheet</h2><p class="lead">납품 양식(${esc((OUT_TEMPLATES[sp.key] || OUT_TEMPLATES.std).label)}) 그대로입니다. 내려받는 파일에는 분석용 시트(Remark, MediaValue, 보너스율, 요일·시간대)와 보너스율 시트가 함께 들어갑니다.</p>
+   <div class="row" style="margin-bottom:8px"><button class="pri" id="acDl">xlsx 내려받기</button><button id="acCopy">붙여넣기용 복사</button><button id="acSave">${have ? `실송출 DB ${S.ym} 교체 저장` : `실송출 DB에 ${S.ym} 저장`}</button><span class="note">${have ? `지금 DB ${have.rows.toLocaleString()}행 (${kst(have.replacedAt)})` : ''}</span></div>
+   <div class="row" style="margin-bottom:8px"><select id="acCh"><option value="">전체 채널</option>${chs.map(c => `<option ${c === actFilter.ch ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select><select id="acRm"><option value="">전체 행</option><option value="act" ${actFilter.rm === 'act' ? 'selected' : ''}>실송출만</option><option value="완료" ${actFilter.rm === '완료' ? 'selected' : ''}>큐시트 (측정 제외, 완료)</option><option value="예정" ${actFilter.rm === '예정' ? 'selected' : ''}>큐시트 (예정)</option></select><span class="note">${list.length.toLocaleString()}행${list.length > 300 ? ' 중 앞 300행' : ''}</span></div>
+   <div class="tbl"><table><thead><tr><th>구분</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${list.slice(0, 300).map(o => `<tr class="${o._src === 'actual' && !o['Tel-No'] ? 'bad' : ''}"><td><span class="pill ${o._src === 'actual' ? 'ok' : o._remark === '예정' ? 'no' : 'warn'}">${o._src === 'actual' ? '실송출' : '큐시트 ' + o._remark}</span></td>${cols.map(c => { const [v, cl] = cell(o, c); return `<td class="${cl}">${esc(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+  $$('[data-aw]').forEach(x => x.onclick = () => { actFilter.w = x.dataset.aw; drawActual(); });
+  $('#acCh').onchange = e => { actFilter.ch = e.target.value; drawActual(); };
+  $('#acRm').onchange = e => { actFilter.rm = e.target.value; drawActual(); };
+  $('#acDl').onclick = () => { const { ana, bon } = actualSheets(r, b); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, rawSheetFrom(r.rows), 'Actual Cue sheet'); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ana), '분석용'); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(bon), '보너스율'); saveFile(`${b.name}_Actual_${ymCode(S.ym)}_${DRTV.ymd(r.today).slice(5).replace('-', '')}까지.xlsx`, wb); };
+  $('#acCopy').onclick = () => copyRows(r.rows);
+  $('#acSave').onclick = async () => {
+    if (cnt.error && !await askConfirm(`오류 ${cnt.error}건이 있습니다. 그래도 저장할까요?`)) return;
+    if (!await askConfirm(`${S.ym} 실송출 DB에 ${r.rows.length.toLocaleString()}행을 저장합니다 (실송출 ${r.counts.actual.toLocaleString()} + 큐시트 ${(r.counts.planDone + r.counts.planLeft).toLocaleString()}).${have ? `\n이미 있는 ${have.rows.toLocaleString()}행은 지우고 새로 넣습니다 (월 전체 교체).` : ''}`)) return;
+    const x = await replaceMonthFact('actual', b.id, S.ym, r.rows, { type: 'daily', file: S.act.file, period: r.period, until: DRTV.ymd(r.today), plan: S.act.plan.src });
+    toast(`실송출 DB ${S.ym} ${x.old ? '월 전체 교체' : '저장'}: ${r.rows.length.toLocaleString()}행`); vActual();
+  };
 }
 
 /* ================= 화면: 구조 제안 ================= */
