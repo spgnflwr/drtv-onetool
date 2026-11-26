@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.7.4 (2026-11-27)</div>
+    <div class="tag">DRTV 원툴 v1.7.5 (2026-11-27)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -259,6 +259,8 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     };
   }
   function buildMap(pairs) { const m = new Map(); pairs.forEach(p => { if (!m.has(p.from)) m.set(p.from, p.to); }); return m; }
+  // 월 지정 별칭: 원문 자리에 "2610월::원문" 으로 적으면 그 작업월에만 적용되고, 같은 원문의 일반 별칭보다 먼저 씀
+  function ymScope(m, ym) { const out = new Map(m); m.forEach((to, k) => { const x = /^\s*(\d{4}월)\s*::\s*(.+?)\s*$/.exec(k); if (x && x[1] === String(ym).trim()) out.set(x[2], to); }); return out; }
 
   /* ---------- 매체사 큐시트 ---------- */
   function findLabel(rows, label) {
@@ -347,7 +349,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     const codeOf = k => k.replace(SEP, '').replace('\u0002', '');
     const tokenMonth = opt.tokenMonth !== false;
     const useDtv = opt.dtvCreative !== false;
-    const chMap = buildMap(dim.channel), creMap = buildMap(dim.cre), dtvMap = buildMap(dim.dtvCre);
+    const chMap = ymScope(buildMap(dim.channel), ym), creMap = ymScope(buildMap(dim.cre), ym), dtvMap = buildMap(dim.dtvCre);
     const warn = [];
     const W = (level, type, msg, detail) => warn.push({ level, type, msg, detail: detail || '' });
 
@@ -619,7 +621,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     const kPart = (cr, dur, cta, cue) => keyMode === 'ccd' ? cr + '\u0002' + durS(dur) : keyMode === 'ccc' && !cue ? (s(cta).trim() && String(cr).endsWith(s(cta).trim()) ? cr : cr + s(cta).trim()) : cr;
     const codeOf = k => k.replace(SEP, '').replace('\u0002', '');
     const label = k => k.replace(SEP, ' / ').replace('\u0002', ' · ') + (keyMode === 'ccd' ? '초' : '');
-    const chMap = buildMap(dim.channel), creMap = buildMap(dim.cre), dtvMap = buildMap(dim.dtvCre || []);
+    const chMap = ymScope(buildMap(dim.channel), ym), creMap = ymScope(buildMap(dim.cre), ym), dtvMap = buildMap(dim.dtvCre || []);
     const useDtv = opt.dtvCreative !== false;
     const warn = [], W = (level, type, msg, detail) => warn.push({ level, type, msg, detail: detail || '' });
 
@@ -1250,7 +1252,7 @@ function vBrands() {
 
 /* ================= 화면: 디멘션 ================= */
 let dimTab = 'cm', DW = null;
-const DIM_CONF = { cm: { cols: CM_COLS, key: 'cm', ym: true, name: '클락매트릭스' }, mp: { cols: MP_COLS, key: 'mp', ym: true, name: '미디어플랜' }, ch: { cols: ['방송사(원문)', 'Channel(표준)'], key: 'ch', name: '채널 별칭' }, cre: { cols: ['CopyLine(소재 코드)', 'Creative Name'], key: 'cre', name: '소재 별칭' }, dtv: { cols: ['Creative Name', 'DTV Creative'], key: 'dtv', name: 'DTV 소재명' }, per: { cols: ['Channel(표준, 비우면 전체)', '실송출 소재(Creative Name)', '바꿀 소재(Creative Name)', '시작일', '종료일'], key: 'per', name: '기간별 소재(실송출)' } };
+const DIM_CONF = { cm: { cols: CM_COLS, key: 'cm', ym: true, name: '클락매트릭스' }, mp: { cols: MP_COLS, key: 'mp', ym: true, name: '미디어플랜' }, ch: { cols: ['방송사(원문) · 특정 월만: 2610월::원문', 'Channel(표준)'], key: 'ch', name: '채널 별칭' }, cre: { cols: ['CopyLine(소재 코드)', 'Creative Name'], key: 'cre', name: '소재 별칭' }, dtv: { cols: ['Creative Name', 'DTV Creative'], key: 'dtv', name: 'DTV 소재명' }, per: { cols: ['Channel(표준, 비우면 전체)', '실송출 소재(Creative Name)', '바꿀 소재(Creative Name)', '시작일', '종료일'], key: 'per', name: '기간별 소재(실송출)' } };
 const dimDirtyN = () => DW ? DW.dirty.size + DW.del.size : 0;
 async function confirmLeaveDim() { if (!dimDirtyN()) { DW = null; return true; } if (await askConfirm(`저장하지 않은 디멘션 변경 ${dimDirtyN()}건이 있습니다. 버리고 이동할까요?`)) { DW = null; return true; } return false; }
 function vDim() {
