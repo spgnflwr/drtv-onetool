@@ -659,6 +659,20 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
       if (!cm.has(k)) cm.set(k, r);
     });
     if (!cm.size) W('error', '클락매트릭스', `clockmatrix 에 YM="${ym}" 행이 없습니다`);
+    // 3-0) 기간별 소재 규칙 (디멘션 › 기간별 소재): 채널·소재·기간이 맞으면 지정한 소재로 바꿈. 큐시트 기준 자동 구분보다 먼저 적용
+    const y4 = 2000 + Number(String(ym).slice(0, 2)), m4 = Number(String(ym).slice(2, 4));
+    const pDate = (v, end) => { if (isBlank(v)) return null; if (typeof v === 'number') return new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5);
+      const t = String(v).trim(); let m = /(\d{4})[-./](\d{1,2})[-./](\d{1,2})/.exec(t); if (m) return mkDate(+m[1], +m[2], +m[3]);
+      m = /^(\d{1,2})[./-](\d{1,2})$/.exec(t); if (m) return mkDate(+m[1] < m4 - 6 ? y4 + 1 : y4, +m[1], +m[2]); m = /^(\d{1,2})$/.exec(t); if (m) return mkDate(y4, m4, +m[1]); return null; };
+    const rules = (dim.period || []).map(r => ({ ...r, s: pDate(r.start), e: pDate(r.end) }));
+    const ruleHit = new Map(), ruleKeys = new Set();
+    if (rules.length) act.forEach(a => {
+      const d = a.o.date, r = rules.find(r => (!r.ch || r.ch === a.Channel) && r.from === a.cr && (!r.s || d >= r.s) && (!r.e || d <= r.e));
+      if (!r) return; const lb = `${a.Channel} / ${a.cr} → ${r.to} (${r.s ? ymd(r.s).slice(5) : '처음'}~${r.e ? ymd(r.e).slice(5) : '끝'})`;
+      ruleHit.set(lb, (ruleHit.get(lb) || 0) + 1); a.cr = r.to; a.key = a.Channel + SEP + kPart(r.to, a.o.durSec != null ? a.o.durSec : '', null, true); ruleKeys.add(a.Channel);
+    });
+    if (ruleHit.size) W('info', '기간별 소재', `디멘션 기간별 소재 규칙을 적용했습니다: ` + [...ruleHit].map(([k, n]) => `${k} ${n}행`).join(', '));
+    rules.filter(r => (r.start && !r.s) || (r.end && !r.e)).forEach(r => W('warn', '기간별 소재', `기간별 소재 규칙의 날짜를 읽지 못했습니다: ${r.ch || '전체'} / ${r.from} (${r.start ?? ''}~${r.end ?? ''}). 2026-10-01 또는 10/1 형식으로 넣어 주세요`));
     // 3-1) 실송출 CopyLine 에 변형(nonQR·10K·Banner 등)이 없을 때: 같은 채널 클락매트릭스의 "기본 소재 + 변형" 행으로 맞춤
     //      후보가 여럿이면(예: non QR 7K / 10K nonQR) 확정 큐시트의 같은 채널·같은 날 가장 가까운 시각 스팟의 소재를 따름
     if (keyMode !== 'ccc') {
@@ -674,7 +688,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
         if (!cm.has(a.key)) return;
         const [cr, du] = spl(a.key.split(SEP)[1]);
         const vars = (byCh.get(a.Channel) || []).filter(rest => { const [c2, d2] = spl(rest); return d2 === du && c2 !== cr && (c2.startsWith(cr + ' ') || c2.startsWith(cr + '_')); });
-        if (!vars.length || vars.some(v => direct.has(a.Channel + SEP + v))) return;
+        if (ruleKeys.has(a.Channel) || !vars.length || vars.some(v => direct.has(a.Channel + SEP + v))) return;
         const self = a.key.split(SEP)[1], cand = [self, ...vars];
         const same = (pIdx.get(a.Channel + '|' + ymd(a.o.date)) || []).filter(p => cand.includes(p.rest));
         if (!same.length) return;
@@ -1042,7 +1056,8 @@ function dimFromWorkbook(wb) {
 }
 function dimForEngine(sd) {
   const obj = (rows, cols) => rows.map(r => { const o = {}; cols.forEach((c, i) => o[c] = r[i]); return o; });
-  return { channel: (sd.ch || []).map(r => ({ from: String(r[0]), to: String(r[1]) })), cre: (sd.cre || []).map(r => ({ from: String(r[0]), to: String(r[1]) })), dtvCre: (sd.dtv || []).map(r => ({ from: String(r[0]), to: String(r[1]) })), clockmatrix: obj(sd.cm || [], CM_COLS), mediaplan: obj(sd.mp || [], MP_COLS) };
+  return { channel: (sd.ch || []).map(r => ({ from: String(r[0]), to: String(r[1]) })), cre: (sd.cre || []).map(r => ({ from: String(r[0]), to: String(r[1]) })), dtvCre: (sd.dtv || []).map(r => ({ from: String(r[0]), to: String(r[1]) })), clockmatrix: obj(sd.cm || [], CM_COLS), mediaplan: obj(sd.mp || [], MP_COLS),
+    period: (sd.per || []).filter(r => String(r[1] ?? '').trim() && String(r[2] ?? '').trim()).map(r => ({ ch: String(r[0] ?? '').trim(), from: String(r[1]).trim(), to: String(r[2]).trim(), start: r[3], end: r[4] })) };
 }
 async function saveDim(bid, d) {
   d.updatedAt = nowIso();
@@ -1231,7 +1246,7 @@ function vBrands() {
 
 /* ================= 화면: 디멘션 ================= */
 let dimTab = 'cm', DW = null;
-const DIM_CONF = { cm: { cols: CM_COLS, key: 'cm', ym: true, name: '클락매트릭스' }, mp: { cols: MP_COLS, key: 'mp', ym: true, name: '미디어플랜' }, ch: { cols: ['방송사(원문)', 'Channel(표준)'], key: 'ch', name: '채널 별칭' }, cre: { cols: ['CopyLine(소재 코드)', 'Creative Name'], key: 'cre', name: '소재 별칭' }, dtv: { cols: ['Creative Name', 'DTV Creative'], key: 'dtv', name: 'DTV 소재명' } };
+const DIM_CONF = { cm: { cols: CM_COLS, key: 'cm', ym: true, name: '클락매트릭스' }, mp: { cols: MP_COLS, key: 'mp', ym: true, name: '미디어플랜' }, ch: { cols: ['방송사(원문)', 'Channel(표준)'], key: 'ch', name: '채널 별칭' }, cre: { cols: ['CopyLine(소재 코드)', 'Creative Name'], key: 'cre', name: '소재 별칭' }, dtv: { cols: ['Creative Name', 'DTV Creative'], key: 'dtv', name: 'DTV 소재명' }, per: { cols: ['Channel(표준, 비우면 전체)', '실송출 소재(Creative Name)', '바꿀 소재(Creative Name)', '시작일', '종료일'], key: 'per', name: '기간별 소재(실송출)' } };
 const dimDirtyN = () => DW ? DW.dirty.size + DW.del.size : 0;
 async function confirmLeaveDim() { if (!dimDirtyN()) { DW = null; return true; } if (await askConfirm(`저장하지 않은 디멘션 변경 ${dimDirtyN()}건이 있습니다. 버리고 이동할까요?`)) { DW = null; return true; } return false; }
 function vDim() {
@@ -1888,6 +1903,7 @@ function exportDim(bid, d) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([CM_COLS, ...(d.cm || [])]), 'clockmatrix');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([MP_COLS, ...(d.mp || [])]), 'mediaplan');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Creative Name', 'DTV Creative'], ...(d.dtv || [])]), 'dtv_cre');
+  if ((d.per || []).length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([DIM_CONF.per.cols, ...(d.per || [])]), 'period_cre');
   saveFile(`dimension_${bname(bid)}.xlsx`, wb);
 }
 
