@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.7.0 (2026-11-17)</div>
+    <div class="tag">DRTV 원툴 v1.7.1 (2026-11-26)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -343,7 +343,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     const SEP = '\u0001';
     const keyMode = opt.keyMode || 'cc', vatDiv = opt.vatDiv || 1.1, fixed = opt.fixed || {}, tLabel = opt.target || '4059F';
     const durS = v => { if (isBlank(v)) return ''; const m = /\d+(?:\.\d+)?/.exec(s(v)); return m ? String(Number(m[0])) : s(v).trim(); };
-    const kPart = (cr, dur, cta, cue) => keyMode === 'ccd' ? cr + '\u0002' + durS(dur) : keyMode === 'ccc' && !cue ? cr + s(cta).trim() : cr;
+    const kPart = (cr, dur, cta, cue) => keyMode === 'ccd' ? cr + '\u0002' + durS(dur) : keyMode === 'ccc' && !cue ? (s(cta).trim() && String(cr).endsWith(s(cta).trim()) ? cr : cr + s(cta).trim()) : cr;
     const codeOf = k => k.replace(SEP, '').replace('\u0002', '');
     const tokenMonth = opt.tokenMonth !== false;
     const useDtv = opt.dtvCreative !== false;
@@ -615,7 +615,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     const SEP = '\u0001', keyMode = opt.keyMode || 'cc', vatDiv = opt.vatDiv || 1.1, fixed = opt.fixed || {}, tLabel = opt.target || '4059F';
     const universe = opt.universe || [7873059, 48447501];
     const durS = v => { if (isBlank(v)) return ''; const m = /\d+(?:\.\d+)?/.exec(s(v)); return m ? String(Number(m[0])) : s(v).trim(); };
-    const kPart = (cr, dur, cta, cue) => keyMode === 'ccd' ? cr + '\u0002' + durS(dur) : keyMode === 'ccc' && !cue ? cr + s(cta).trim() : cr;
+    const kPart = (cr, dur, cta, cue) => keyMode === 'ccd' ? cr + '\u0002' + durS(dur) : keyMode === 'ccc' && !cue ? (s(cta).trim() && String(cr).endsWith(s(cta).trim()) ? cr : cr + s(cta).trim()) : cr;
     const codeOf = k => k.replace(SEP, '').replace('\u0002', '');
     const label = k => k.replace(SEP, ' / ').replace('\u0002', ' · ') + (keyMode === 'ccd' ? '초' : '');
     const chMap = buildMap(dim.channel), creMap = buildMap(dim.cre), dtvMap = buildMap(dim.dtvCre || []);
@@ -666,6 +666,15 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
       a.cm = c || null; if (!c) noCm.set(label(a.key), (noCm.get(label(a.key)) || 0) + 1);
     });
     noCm.forEach((n, k) => W('error', '클락매트릭스', `실송출 ${n}행의 클락넘버·전화번호 없음: ${k}`, k));
+    if (keyMode === 'ccc') {
+      const srch = [...cm.keys()].filter(k => /Search$/.test(k) && !act.some(a => a.key === k.replace(/Search$/, '') || a.key === k));
+      const used = new Set(act.map(a => a.key));
+      const miss = [...cm.keys()].filter(k => /Search$/.test(k) && !used.has(k));
+      if (miss.length && !opt.phoneSlot) W('error', 'Search 소재', `클락매트릭스에 Search 행이 있는데 Phone→Search 설정이 꺼져 있어 Search 로 나눠지지 않았습니다. 브랜드 설정 › 실송출 변환에서 켜 주세요: ${miss.map(label).join(', ')}`);
+      else if (miss.length && opt.phoneSlot) W('warn', 'Search 소재', `Search 클락 행에 붙은 실송출이 없습니다: ${miss.map(label).join(', ')} (소재 별칭이 "○○Phone" 형태인지 디멘션 확인)`);
+      const noSuf = [...new Set(act.filter(a => !/(Phone|Search)$/.test(a.cr)).map(a => a.cr))];
+      if (opt.phoneSlot && noSuf.length) W('error', 'Search 소재', `소재 별칭 결과가 Phone 으로 끝나지 않아 시간대 구분을 못 했습니다: ${noSuf.join(', ')} (디멘션 › 소재 별칭에서 CopyLine 을 "○○Phone" 으로 매핑)`);
+    }
 
     // 4) 예산 (미디어플랜, 15%)
     const budget = new Map();
@@ -842,7 +851,7 @@ const P = {
   factRow: (id, i) => S.base + '/ws/factrows/' + id + '_' + i,
   file: (id, i) => S.base + '/ws/files/' + id + '_' + i,
 };
-const DEFAULT_SETTINGS = { universe4059: 7873059, universeAll: 48447501, fixMultiSpot: true, tokenMonth: true, dtvCreative: true, weekdayOnly: false, impsByStation: false, keyMode: 'cc', vatDiv: 1.1, targetLabel: '4059F', fixSms: '', fixVo: '', outTemplate: 'std', dtvFee: '', actPhoneSlot: false, actTimeSec: false, actHalf: false, actHalfExcept: '' };
+const DEFAULT_SETTINGS = { universe4059: 7873059, universeAll: 48447501, fixMultiSpot: true, tokenMonth: true, dtvCreative: true, weekdayOnly: false, impsByStation: false, keyMode: 'cc', vatDiv: 1.1, targetLabel: '4059F', fixSms: '', fixVo: '', outTemplate: 'std', dtvFee: '', actTimeSec: false, actHalf: false, actHalfExcept: '' };
 
 /* ================= 사내 배포판: Firebase 로그인(@springnflower.com 메일 링크)과 Firestore 저장소 ================= */
 // window.DRTV_FIREBASE (firebase-config.js) 가 있을 때만 켜진다. 없으면 아티팩트 DB 또는 브라우저 저장소를 쓴다.
@@ -1152,7 +1161,7 @@ function vBrands() {
      <label class="note"><input type="checkbox" data-k="weekdayOnly" data-b="${b.id}" ${s.weekdayOnly ? 'checked' : ''}> 평일만 송출 검사</label>
     </div>
     <div class="row" style="margin-top:10px;gap:16px;padding-top:10px;border-top:1px solid var(--line)"><b style="font-size:12.5px">실송출 변환</b>
-     <label class="note"><input type="checkbox" data-k="actPhoneSlot" data-b="${b.id}" ${s.actPhoneSlot ? 'checked' : ''}> 평일 9~19시대 밖 Phone 소재 → Search 소재</label>
+     <label class="note"><input type="checkbox" data-k="actPhoneSlot" data-b="${b.id}" ${(s.actPhoneSlot != null ? s.actPhoneSlot : s.keyMode === 'ccc') ? 'checked' : ''}> 평일 9~19시대 밖 Phone 소재 → Search 소재</label>
      <label class="note"><input type="checkbox" data-k="actTimeSec" data-b="${b.id}" ${s.actTimeSec ? 'checked' : ''}> 송출 시각 초까지 (HH:MM:SS)</label>
      <label class="note"><input type="checkbox" data-k="actHalf" data-b="${b.id}" ${s.actHalf ? 'checked' : ''}> SPOT·시청률 절반 보정</label>
      <label class="note">보정 제외 채널 <input data-k="actHalfExcept" data-b="${b.id}" value="${esc(s.actHalfExcept || '')}" placeholder="예: BBS" style="width:120px"></label>
@@ -2292,7 +2301,7 @@ async function actualPlanFor(b, ym) {
 function runActual() {
   const b = brand(), st = b.settings, A = S.act;
   const dim = dimForEngine(S.dims[b.id]);
-  const res = DRTV.convertActual({ daily: A.daily, dim, ym: S.ym, plan: A.plan, opt: { keyMode: st.keyMode || 'cc', vatDiv: st.vatDiv || 1.1, target: st.targetLabel || '4059F', universe: [st.universe4059, st.universeAll], dtvCreative: st.dtvCreative, phoneSlot: !!st.actPhoneSlot, timeSec: !!st.actTimeSec, halfExcept: st.actHalf ? String(st.actHalfExcept || '').split(',').map(x => x.trim()).filter(Boolean) : null, fixed: Object.fromEntries(Object.entries({ 'SMS Keyword': st.fixSms, 'VO Artist': st.fixVo }).filter(([, v]) => v != null && v !== '')) } });
+  const res = DRTV.convertActual({ daily: A.daily, dim, ym: S.ym, plan: A.plan, opt: { keyMode: st.keyMode || 'cc', vatDiv: st.vatDiv || 1.1, target: st.targetLabel || '4059F', universe: [st.universe4059, st.universeAll], dtvCreative: st.dtvCreative, phoneSlot: st.actPhoneSlot != null ? !!st.actPhoneSlot : (st.keyMode === 'ccc'), timeSec: !!st.actTimeSec, halfExcept: st.actHalf ? String(st.actHalfExcept || '').split(',').map(x => x.trim()).filter(Boolean) : null, fixed: Object.fromEntries(Object.entries({ 'SMS Keyword': st.fixSms, 'VO Artist': st.fixVo }).filter(([, v]) => v != null && v !== '')) } });
   applyFinal(res.rows, finalMap(S.dims[b.id] || {}), st.dtvCreative !== false);
   A.res = res; A.ym = S.ym; A.at = nowIso();
 }
@@ -2306,7 +2315,7 @@ function vActual() {
     <label class="drop" id="acDrop"><input type="file" accept=".xlsx,.xls"><b>실송출 파일 넣기</b><small>${A ? esc(A.file) + ' · ' + esc((A.daily.meta && A.daily.meta.period) || '') : '닐슨 데일리 리포트 xlsx (머리행: 타겟, 일자, 채널, CopyLine …)'}</small></label>
    </div>
    ${!d ? '<p class="note" style="color:var(--err)">이 브랜드 디멘션이 없습니다. 디멘션을 먼저 넣어 주세요.</p>' : ''}
-   <p class="note" style="margin:8px 0 0">브랜드 설정 › 실송출 변환: Phone→Search ${b.settings.actPhoneSlot ? '켬' : '끔'} · 시각 ${b.settings.actTimeSec ? 'HH:MM:SS' : 'HH:MM'} · 절반 보정 ${b.settings.actHalf ? `켬 (제외 ${esc(b.settings.actHalfExcept || '없음')})` : '끔'}</p></div>
+   <p class="note" style="margin:8px 0 0">브랜드 설정 › 실송출 변환: Phone→Search ${(b.settings.actPhoneSlot != null ? b.settings.actPhoneSlot : b.settings.keyMode === 'ccc') ? '켬' : '끔'} · 시각 ${b.settings.actTimeSec ? 'HH:MM:SS' : 'HH:MM'} · 절반 보정 ${b.settings.actHalf ? `켬 (제외 ${esc(b.settings.actHalfExcept || '없음')})` : '끔'}</p></div>
   <div id="acOut"></div>`;
   (async () => { const p = await actualPlanFor(b, S.ym); const el = $('#acPlan'); if (el) el.innerHTML = `${esc(p.src)}${p.up ? ` · 계획 보너스율: 확정 v${p.up.version}` : ' · <span style="color:var(--err)">확정 큐시트가 없어 계획 단가를 알 수 없음</span>'}`; })();
   const el = $('#acDrop'), inp = el.querySelector('input');
