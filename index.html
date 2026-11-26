@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.7.3 (2026-11-26)</div>
+    <div class="tag">DRTV 원툴 v1.7.4 (2026-11-27)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -592,7 +592,8 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     const rows = sheetRows(XLSX, wb.Sheets[wb.SheetNames[0]]);
     const hi = rows.findIndex(r => r && s(r[0]).trim() === '타겟');
     if (hi < 0) throw new Error('실송출 파일에서 "타겟" 머리행을 찾지 못했습니다 (닐슨 아리아나 포스트바이 데일리 리포트 형식)');
-    const hdr = rows[hi].map(h => s(h).trim()), ix = n => hdr.indexOf(n);
+    const hdr = rows[hi].map(h => s(h).trim()); if (!hdr.includes('총시청자수') && hdr.includes('시청자수')) hdr[hdr.indexOf('시청자수')] = '총시청자수';
+    const ix = n => hdr.indexOf(n);
     const need = ['타겟', '일자', '채널', 'CopyLine', '프로그램', 'CM위치', '시작시간', '광고비', '광고횟수', '총시청자수'];
     const miss = need.filter(n => ix(n) < 0); if (miss.length) throw new Error('실송출 파일에 열이 없습니다: ' + miss.join(', '));
     const iDur = hdr.findIndex(h => h.startsWith('집행시간'));
@@ -624,8 +625,8 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 
     // 1) 개인 / 타겟 행 짝짓기 (같은 순서로 나오는 두 블록)
     const keyOf = o => [ymd(o.date), o.chRaw, o.copy, s(o.prog), o.sec].join('|');
-    const all = daily.byT.get('개인'), tg = daily.byT.get(tLabel);
-    if (!all) throw new Error('실송출 파일에 "개인" 타겟 행이 없습니다 (파일 타겟: ' + [...daily.byT.keys()].join(', ') + ')');
+    let all = daily.byT.get('개인'); const tg = daily.byT.get(tLabel);
+    if (!all) { const k0 = [...daily.byT.keys()][0]; if (!k0) throw new Error('실송출 파일에 행이 없습니다'); all = daily.byT.get(k0).map(o => ({ ...o, imp: k0 === tLabel ? o.imp : 0 })); W('error', '시청률', `실송출 파일에 "개인" 타겟 행이 없어 "${k0}" 행을 기준으로 읽었습니다. 개인 Impacts·시청률은 0입니다 (파일 타겟: ${[...daily.byT.keys()].join(', ')})`); }
     if (!tg) W('error', '시청률', `실송출 파일에 타겟 "${tLabel}" 행이 없어 타겟 Impacts 를 0으로 둡니다 (파일 타겟: ${[...daily.byT.keys()].join(', ')})`);
     const A = all.filter(o => ymOf(o.date) === ym), T = tg ? tg.filter(o => ymOf(o.date) === ym) : [];
     if (!A.length) throw new Error(`실송출 파일에 ${ym} 행이 없습니다 (파일 기간: ${(daily.meta && daily.meta.period) || '-'})`);
@@ -639,16 +640,18 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 
     // 2) 채널·소재 매핑, 전화 운영 시간 밖 Phone 소재 → Search 소재
     const chTargets = new Set(dim.channel.map(p => p.to)), creTargets = new Set(dim.cre.map(p => p.to));
-    const unCh = new Map(), unCre = new Map(); let slotN = 0;
+    const unCh = new Map(), unCre = new Map(), durN = new Map(); let slotN = 0;
     const act = A.map((o, i) => {
       const ch = mapVal(chMap, o.chRaw); if (!chMap.has(o.chRaw) && !chTargets.has(o.chRaw)) unCh.set(o.chRaw, (unCh.get(o.chRaw) || 0) + 1);
       const sc = ch + '::' + o.copy; let cr = creMap.has(sc) ? creMap.get(sc) : mapVal(creMap, o.copy);
       if (!creMap.has(sc) && !creMap.has(o.copy) && !creTargets.has(o.copy)) unCre.set(o.copy, (unCre.get(o.copy) || 0) + 1);
       if (opt.phoneSlot && /Phone$/.test(cr)) { const wd = o.date.getUTCDay(), h = Math.floor((o.sec || 0) / 3600); if (!(wd >= 1 && wd <= 5 && h >= 9 && h <= 19)) { cr = cr.replace(/Phone$/, 'Search'); slotN++; } }
-      return { src: 'actual', o, Channel: ch, cr, key: ch + SEP + kPart(cr, o.durSec != null ? o.durSec : '', null, true), mv: o.cost * 1000, spot: o.spot || 0, imp: o.imp, timp: tImp[i] };
+      let dSec = o.durSec; if (dSec != null && opt.durMap && opt.durMap[dSec] != null) { durN.set(dSec + '초 → ' + opt.durMap[dSec] + '초', (durN.get(dSec + '초 → ' + opt.durMap[dSec] + '초') || 0) + 1); dSec = opt.durMap[dSec]; o.durSec = dSec; }
+      return { src: 'actual', o, Channel: ch, cr, key: ch + SEP + kPart(cr, dSec != null ? dSec : '', null, true), mv: o.cost * 1000, spot: o.spot || 0, imp: o.imp, timp: tImp[i] };
     });
     unCh.forEach((n, c) => W('warn', '채널 디멘션', `실송출 채널 "${c}" (${n}행) 이 channel 시트에 없어 원문 그대로 사용`, c));
     unCre.forEach((n, c) => W('error', '소재 디멘션', `실송출 CopyLine "${c}" (${n}행) 이 cre 시트에 없음`, c));
+    if (durN.size) W('info', '초수 바꾸기', `브랜드 설정의 실송출 초수 바꾸기를 적용했습니다: ` + [...durN].map(([k, n]) => `${k} ${n}행`).join(', '));
     if (opt.phoneSlot && slotN) W('info', '전화 운영 시간', `평일 9~19시대 밖에 나간 Phone 소재 ${slotN}행을 Search 소재로 바꿨습니다`);
 
     // 3) 클락매트릭스
@@ -908,7 +911,7 @@ const P = {
   factRow: (id, i) => S.base + '/ws/factrows/' + id + '_' + i,
   file: (id, i) => S.base + '/ws/files/' + id + '_' + i,
 };
-const DEFAULT_SETTINGS = { universe4059: 7873059, universeAll: 48447501, fixMultiSpot: true, tokenMonth: true, dtvCreative: true, weekdayOnly: false, impsByStation: false, keyMode: 'cc', vatDiv: 1.1, targetLabel: '4059F', fixSms: '', fixVo: '', outTemplate: 'std', dtvFee: '', actTimeSec: false, actHalf: false, actHalfExcept: '' };
+const DEFAULT_SETTINGS = { universe4059: 7873059, universeAll: 48447501, fixMultiSpot: true, tokenMonth: true, dtvCreative: true, weekdayOnly: false, impsByStation: false, keyMode: 'cc', vatDiv: 1.1, targetLabel: '4059F', fixSms: '', fixVo: '', outTemplate: 'std', dtvFee: '', actTimeSec: false, actHalf: false, actHalfExcept: '', actDurMap: '' };
 
 /* ================= 사내 배포판: Firebase 로그인(@springnflower.com 메일 링크)과 Firestore 저장소 ================= */
 // window.DRTV_FIREBASE (firebase-config.js) 가 있을 때만 켜진다. 없으면 아티팩트 DB 또는 브라우저 저장소를 쓴다.
@@ -1222,6 +1225,7 @@ function vBrands() {
      <label class="note"><input type="checkbox" data-k="actPhoneSlot" data-b="${b.id}" ${(s.actPhoneSlot != null ? s.actPhoneSlot : s.keyMode === 'ccc') ? 'checked' : ''}> 평일 9~19시대 밖 Phone 소재 → Search 소재</label>
      <label class="note"><input type="checkbox" data-k="actTimeSec" data-b="${b.id}" ${s.actTimeSec ? 'checked' : ''}> 송출 시각 초까지 (HH:MM:SS)</label>
      <label class="note"><input type="checkbox" data-k="actHalf" data-b="${b.id}" ${s.actHalf ? 'checked' : ''}> SPOT·시청률 절반 보정</label>
+     <label class="note">초수 바꾸기 <input data-k="actDurMap" data-b="${b.id}" value="${esc(s.actDurMap || '')}" placeholder="예: 30=60" style="width:90px"></label>
      <label class="note">보정 제외 채널 <input data-k="actHalfExcept" data-b="${b.id}" value="${esc(s.actHalfExcept || '')}" placeholder="예: BBS" style="width:120px"></label>
     </div></div>`; };
   $('#view').innerHTML = `<div class="card"><h2>브랜드 설정</h2><p class="lead">작업 순서상 가장 먼저 하는 단계입니다. 브랜드마다 다른 규칙(CreKey 구성, 영세율, 시청률 타겟, 고정값, 납품 양식)은 코드가 아니라 여기 설정으로 둡니다. 브랜드 노트북에서 확인한 규칙은 "프로필 불러오기"로 한 번에 채울 수 있습니다. 프로필은 프로필 파일(.json)로 가져와 사내 DB에 보관합니다.</p>
@@ -2360,7 +2364,7 @@ async function actualPlanFor(b, ym) {
 function runActual() {
   const b = brand(), st = b.settings, A = S.act;
   const dim = dimForEngine(S.dims[b.id]);
-  const res = DRTV.convertActual({ daily: A.daily, dim, ym: S.ym, plan: A.plan, opt: { keyMode: st.keyMode || 'cc', vatDiv: st.vatDiv || 1.1, target: st.targetLabel || '4059F', universe: [st.universe4059, st.universeAll], dtvCreative: st.dtvCreative, phoneSlot: st.actPhoneSlot != null ? !!st.actPhoneSlot : (st.keyMode === 'ccc'), timeSec: !!st.actTimeSec, halfExcept: st.actHalf ? String(st.actHalfExcept || '').split(',').map(x => x.trim()).filter(Boolean) : null, fixed: Object.fromEntries(Object.entries({ 'SMS Keyword': st.fixSms, 'VO Artist': st.fixVo }).filter(([, v]) => v != null && v !== '')) } });
+  const res = DRTV.convertActual({ daily: A.daily, dim, ym: S.ym, plan: A.plan, opt: { keyMode: st.keyMode || 'cc', vatDiv: st.vatDiv || 1.1, target: st.targetLabel || '4059F', universe: [st.universe4059, st.universeAll], dtvCreative: st.dtvCreative, phoneSlot: st.actPhoneSlot != null ? !!st.actPhoneSlot : (st.keyMode === 'ccc'), timeSec: !!st.actTimeSec, durMap: Object.fromEntries(String(st.actDurMap || '').split(/[,\s]+/).map(x => x.split(/=|→|->/).map(v => parseInt(v, 10))).filter(p => p.length === 2 && p.every(v => !isNaN(v)))), halfExcept: st.actHalf ? String(st.actHalfExcept || '').split(',').map(x => x.trim()).filter(Boolean) : null, fixed: Object.fromEntries(Object.entries({ 'SMS Keyword': st.fixSms, 'VO Artist': st.fixVo }).filter(([, v]) => v != null && v !== '')) } });
   applyFinal(res.rows, finalMap(S.dims[b.id] || {}), st.dtvCreative !== false);
   A.res = res; A.ym = S.ym; A.at = nowIso();
 }
@@ -2374,7 +2378,7 @@ function vActual() {
     <label class="drop" id="acDrop"><input type="file" accept=".xlsx,.xls"><b>실송출 파일 넣기</b><small>${A ? esc(A.file) + ' · ' + esc((A.daily.meta && A.daily.meta.period) || '') : '닐슨 데일리 리포트 xlsx (머리행: 타겟, 일자, 채널, CopyLine …)'}</small></label>
    </div>
    ${!d ? '<p class="note" style="color:var(--err)">이 브랜드 디멘션이 없습니다. 디멘션을 먼저 넣어 주세요.</p>' : ''}
-   <p class="note" style="margin:8px 0 0">브랜드 설정 › 실송출 변환: Phone→Search ${(b.settings.actPhoneSlot != null ? b.settings.actPhoneSlot : b.settings.keyMode === 'ccc') ? '켬' : '끔'} · 시각 ${b.settings.actTimeSec ? 'HH:MM:SS' : 'HH:MM'} · 절반 보정 ${b.settings.actHalf ? `켬 (제외 ${esc(b.settings.actHalfExcept || '없음')})` : '끔'}</p></div>
+   <p class="note" style="margin:8px 0 0">브랜드 설정 › 실송출 변환: Phone→Search ${(b.settings.actPhoneSlot != null ? b.settings.actPhoneSlot : b.settings.keyMode === 'ccc') ? '켬' : '끔'} · 시각 ${b.settings.actTimeSec ? 'HH:MM:SS' : 'HH:MM'} ${b.settings.actDurMap ? ` · 초수 바꾸기 ${esc(b.settings.actDurMap)}` : ''} · 절반 보정 ${b.settings.actHalf ? `켬 (제외 ${esc(b.settings.actHalfExcept || '없음')})` : '끔'}</p></div>
   <div id="acOut"></div>`;
   (async () => { const p = await actualPlanFor(b, S.ym); const el = $('#acPlan'); if (el) el.innerHTML = `${esc(p.src)}${p.up ? ` · 계획 보너스율: 확정 v${p.up.version}` : ' · <span style="color:var(--err)">확정 큐시트가 없어 계획 단가를 알 수 없음</span>'}`; })();
   const el = $('#acDrop'), inp = el.querySelector('input');
