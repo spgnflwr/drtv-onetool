@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.7.5 (2026-11-27)</div>
+    <div class="tag">DRTV 원툴 v1.7.6 (2026-11-27)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -643,17 +643,36 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     // 2) 채널·소재 매핑, 전화 운영 시간 밖 Phone 소재 → Search 소재
     const chTargets = new Set(dim.channel.map(p => p.to)), creTargets = new Set(dim.cre.map(p => p.to));
     const unCh = new Map(), unCre = new Map(), durN = new Map(); let slotN = 0;
-    const act = A.map((o, i) => {
+    let act = A.map((o, i) => {
       const ch = mapVal(chMap, o.chRaw); if (!chMap.has(o.chRaw) && !chTargets.has(o.chRaw)) unCh.set(o.chRaw, (unCh.get(o.chRaw) || 0) + 1);
       const sc = ch + '::' + o.copy; let cr = creMap.has(sc) ? creMap.get(sc) : mapVal(creMap, o.copy);
       if (!creMap.has(sc) && !creMap.has(o.copy) && !creTargets.has(o.copy)) unCre.set(o.copy, (unCre.get(o.copy) || 0) + 1);
       if (opt.phoneSlot && /Phone$/.test(cr)) { const wd = o.date.getUTCDay(), h = Math.floor((o.sec || 0) / 3600); if (!(wd >= 1 && wd <= 5 && h >= 9 && h <= 19)) { cr = cr.replace(/Phone$/, 'Search'); slotN++; } }
-      let dSec = o.durSec; if (dSec != null && opt.durMap && opt.durMap[dSec] != null) { durN.set(dSec + '초 → ' + opt.durMap[dSec] + '초', (durN.get(dSec + '초 → ' + opt.durMap[dSec] + '초') || 0) + 1); dSec = opt.durMap[dSec]; o.durSec = dSec; }
-      return { src: 'actual', o, Channel: ch, cr, key: ch + SEP + kPart(cr, dSec != null ? dSec : '', null, true), mv: o.cost * 1000, spot: o.spot || 0, imp: o.imp, timp: tImp[i] };
+      let dSec = o.durSec, dConv = 0; if (dSec != null && opt.durMap && opt.durMap[dSec] != null) { durN.set(dSec + '초 → ' + opt.durMap[dSec] + '초', (durN.get(dSec + '초 → ' + opt.durMap[dSec] + '초') || 0) + 1); dConv = dSec / opt.durMap[dSec]; dSec = opt.durMap[dSec]; o.durSec = dSec; }
+      return { src: 'actual', o, Channel: ch, cr, key: ch + SEP + kPart(cr, dSec != null ? dSec : '', null, true), mv: o.cost * 1000, spot: o.spot || 0, imp: o.imp, timp: tImp[i], dConv };
     });
     unCh.forEach((n, c) => W('warn', '채널 디멘션', `실송출 채널 "${c}" (${n}행) 이 channel 시트에 없어 원문 그대로 사용`, c));
     unCre.forEach((n, c) => W('error', '소재 디멘션', `실송출 CopyLine "${c}" (${n}행) 이 cre 시트에 없음`, c));
     if (durN.size) W('info', '초수 바꾸기', `브랜드 설정의 실송출 초수 바꾸기를 적용했습니다: ` + [...durN].map(([k, n]) => `${k} ${n}행`).join(', '));
+    // 초수 바꾸기 묶음: 60초 소재가 30초 조각 두 행으로 모니터링된 경우, 같은 날·채널·소재·프로그램에서 붙어 있는 조각을 한 스팟으로 묶음
+    //   횟수·Impacts 는 조각 합 × (원래 초수 ÷ 바꾼 초수) (= 절반), MediaValue(광고비)는 합 그대로
+    {
+      const conv = act.filter(a => a.dConv), drop = new Set(); let full = 0, part = 0;
+      const gk = a => [ymd(a.o.date), a.o.chRaw, a.o.copy, s(a.o.prog)].join('|'), groups = new Map();
+      conv.forEach(a => { const k = gk(a); (groups.get(k) || groups.set(k, []).get(k)).push(a); });
+      groups.forEach(list => {
+        list.sort((x, y) => (x.o.sec ?? 0) - (y.o.sec ?? 0));
+        for (let i = 0; i < list.length;) {
+          const need = Math.max(1, Math.round(1 / list[i].dConv)), g = [list[i]]; let j = i + 1;
+          while (j < list.length && g.length < need && (list[j].o.sec ?? 0) - (g[g.length - 1].o.sec ?? 0) <= 120) g.push(list[j++]);
+          const h = g[0], f = h.dConv;
+          h.spot = g.reduce((v, x) => v + x.spot, 0) * f; h.imp = g.reduce((v, x) => v + (x.imp || 0), 0) * f; h.timp = g.reduce((v, x) => v + (x.timp || 0), 0) * f; h.mv = g.reduce((v, x) => v + x.mv, 0);
+          g.slice(1).forEach(x => drop.add(x)); if (g.length === need) full++; else part++; i = j;
+        }
+      });
+      if (drop.size || part) { act = act.filter(a => !drop.has(a)); W('info', '초수 묶음', `바꾼 초수 기준으로 조각 행을 한 스팟으로 묶었습니다: ${conv.length}행 → ${full + part}스팟 (횟수·Impacts 는 절반으로, MediaValue 는 합계 그대로)`); }
+      if (part) W('warn', '초수 묶음', `짝이 맞지 않는 조각 ${part}건은 0.5스팟으로 남겼습니다 (같은 날·채널·프로그램에서 2분 안에 이어지는 조각이 없음). 실송출 원본 확인 필요`);
+    }
     if (opt.phoneSlot && slotN) W('info', '전화 운영 시간', `평일 9~19시대 밖에 나간 Phone 소재 ${slotN}행을 Search 소재로 바꿨습니다`);
 
     // 3) 클락매트릭스
