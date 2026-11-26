@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.7.1 (2026-11-26)</div>
+    <div class="tag">DRTV 원툴 v1.7.2 (2026-11-26)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -659,6 +659,33 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
       if (!cm.has(k)) cm.set(k, r);
     });
     if (!cm.size) W('error', '클락매트릭스', `clockmatrix 에 YM="${ym}" 행이 없습니다`);
+    // 3-1) 실송출 CopyLine 에 변형(nonQR·10K·Banner 등)이 없을 때: 같은 채널 클락매트릭스의 "기본 소재 + 변형" 행으로 맞춤
+    //      후보가 여럿이면(예: non QR 7K / 10K nonQR) 확정 큐시트의 같은 채널·같은 날 가장 가까운 시각 스팟의 소재를 따름
+    if (keyMode !== 'ccc') {
+      const spl = rest => keyMode === 'ccd' ? rest.split('\u0002') : [rest, ''];
+      const byCh = new Map(); cm.forEach((r, k) => { const [ch, rest] = k.split(SEP); (byCh.get(ch) || byCh.set(ch, []).get(ch)).push(rest); });
+      const pIdx = new Map(), pCnt = new Map();
+      ((plan && plan.rows) || []).forEach(o => { const rest = kPart(s(o._creativeDetail || o.Creative), o.Dur, null, true), kk = o.Channel + '|' + ymd(o.Date);
+        (pIdx.get(kk) || pIdx.set(kk, []).get(kk)).push({ rest, t: secOf(o.Time) }); pCnt.set(o.Channel + SEP + rest, (pCnt.get(o.Channel + SEP + rest) || 0) + 1); });
+      const fb = new Map(), guess = new Map();
+      act.forEach(a => {
+        if (cm.has(a.key)) return;
+        const [cr, du] = spl(a.key.split(SEP)[1]);
+        const list = (byCh.get(a.Channel) || []).filter(rest => { const [c2, d2] = spl(rest); return d2 === du && c2 !== cr && (c2.startsWith(cr + ' ') || c2.startsWith(cr + '_')); });
+        if (!list.length) return;
+        let pick = list[0], how = '';
+        if (list.length > 1) {
+          const same = (pIdx.get(a.Channel + '|' + ymd(a.o.date)) || []).filter(p => list.includes(p.rest));
+          if (same.length) { same.sort((x, y) => Math.abs((x.t ?? 0) - (a.o.sec ?? 0)) - Math.abs((y.t ?? 0) - (a.o.sec ?? 0))); pick = same[0].rest; how = 'plan'; }
+          else { pick = list.slice().sort((x, y) => (pCnt.get(a.Channel + SEP + y) || 0) - (pCnt.get(a.Channel + SEP + x) || 0))[0]; how = 'most'; }
+        }
+        const c2 = spl(pick)[0], lb = `${a.Channel} / ${cr} → ${c2}`;
+        fb.set(lb, (fb.get(lb) || 0) + 1); if (how === 'most') guess.set(lb, (guess.get(lb) || 0) + 1);
+        a.key = a.Channel + SEP + pick; a.cr = c2;
+      });
+      if (fb.size) W('info', '소재 변형', `실송출 CopyLine 에 변형(nonQR·10K 등)이 없어 같은 채널 클락매트릭스의 변형 소재로 맞췄습니다. 후보가 둘 이상이면 확정 큐시트의 같은 날 가장 가까운 시각 스팟을 따랐습니다: ` + [...fb].map(([k, n]) => `${k} ${n}행`).join(', '), [...fb].map(([k, n]) => k + '\t' + n).join('\n'));
+      if (guess.size) W('warn', '소재 변형', `같은 날 큐시트 스팟이 없어 큐시트 스팟이 많은 변형으로 넣었습니다. 확인 필요: ` + [...guess].map(([k, n]) => `${k} ${n}행`).join(', '));
+    }
     const noCm = new Map();
     act.forEach(a => {
       let c = cm.get(a.key);
