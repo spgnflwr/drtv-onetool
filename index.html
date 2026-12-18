@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.7.7 (2026-11-27)</div>
+    <div class="tag">DRTV 원툴 v1.7.8 (2026-12-18)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -647,9 +647,9 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
       const ch = mapVal(chMap, o.chRaw); if (!chMap.has(o.chRaw) && !chTargets.has(o.chRaw)) unCh.set(o.chRaw, (unCh.get(o.chRaw) || 0) + 1);
       const sc = ch + '::' + o.copy; let cr = creMap.has(sc) ? creMap.get(sc) : mapVal(creMap, o.copy);
       if (!creMap.has(sc) && !creMap.has(o.copy) && !creTargets.has(o.copy)) unCre.set(o.copy, (unCre.get(o.copy) || 0) + 1);
-      if (opt.phoneSlot && /Phone$/.test(cr)) { const wd = o.date.getUTCDay(), h = Math.floor((o.sec || 0) / 3600); if (!(wd >= 1 && wd <= 5 && h >= 9 && h <= 19)) { cr = cr.replace(/Phone$/, 'Search'); slotN++; } }
+      let slotFrom = null; if (opt.phoneSlot && /Phone$/.test(cr)) { const wd = o.date.getUTCDay(), h = Math.floor((o.sec || 0) / 3600); if (!(wd >= 1 && wd <= 5 && h >= 9 && h <= 19)) { slotFrom = cr; cr = cr.replace(/Phone$/, 'Search'); slotN++; } }
       let dSec = o.durSec, dConv = 0; const rawDur = o.durSec; if (dSec != null && opt.durMap && opt.durMap[dSec] != null) { durN.set(dSec + '초 → ' + opt.durMap[dSec] + '초', (durN.get(dSec + '초 → ' + opt.durMap[dSec] + '초') || 0) + 1); dConv = dSec / opt.durMap[dSec]; dSec = opt.durMap[dSec]; o.durSec = dSec; }
-      return { src: 'actual', o, Channel: ch, cr, key: ch + SEP + kPart(cr, dSec != null ? dSec : '', null, true), mv: o.cost * 1000, spot: o.spot || 0, imp: o.imp, timp: tImp[i], dConv, rawDur };
+      return { src: 'actual', o, Channel: ch, cr, key: ch + SEP + kPart(cr, dSec != null ? dSec : '', null, true), mv: o.cost * 1000, spot: o.spot || 0, imp: o.imp, timp: tImp[i], dConv, rawDur, slotFrom };
     });
     unCh.forEach((n, c) => W('warn', '채널 디멘션', `실송출 채널 "${c}" (${n}행) 이 channel 시트에 없어 원문 그대로 사용`, c));
     unCre.forEach((n, c) => W('error', '소재 디멘션', `실송출 CopyLine "${c}" (${n}행) 이 cre 시트에 없음`, c));
@@ -669,6 +669,17 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     //   묶은 행: 날짜·시각은 앞 조각 그대로, SPOT 1, Impacts 는 조각 합 × (원래 초수 ÷ 바꾼 초수), MediaValue 는 합 그대로
     //   짝 없는 조각: 실송출에서 뺌(출력·스팟 수·MediaValue 제외). 점검 경고와 내려받기 "제외 행" 시트에 원문 기록
     const dropped = [];
+    // 3-b) 클락매트릭스에 그 채널 Search 소재가 없으면(보너스로 시간대 밖에 나간 Phone 소재) Search 로 바꾸지 않고 Phone 그대로 둠
+    {
+      const back = new Map();
+      act.forEach(a => {
+        if (!a.slotFrom || cm.has(a.key)) return;
+        const k0 = a.Channel + SEP + kPart(a.slotFrom, a.o.durSec != null ? a.o.durSec : '', null, true);
+        if (!cm.has(k0)) return;
+        const lb = `${a.Channel} / ${a.slotFrom}`; back.set(lb, (back.get(lb) || 0) + 1); a.cr = a.slotFrom; a.key = k0; a.slotFrom = null;
+      });
+      if (back.size) W('info', 'Search 소재 없음', `클락매트릭스에 Search 소재가 없는 채널은 평일 9~19시대 밖 송출(보너스)도 Phone 소재로 두었습니다: ` + [...back].map(([k, n]) => `${k} ${n}행`).join(', '));
+    }
     {
       let back = 0;
       if (keyMode === 'ccd') act.forEach(a => { if (!a.dConv) return; const k0 = a.Channel + SEP + kPart(a.cr, a.rawDur, null, true); if (cm.has(k0)) { a.dConv = 0; a.o.durSec = a.rawDur; a.key = k0; back++; } });
