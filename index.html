@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.7.9 (2026-12-18)</div>
+    <div class="tag">DRTV 원툴 v1.8.0 (2026-12-18)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -2456,6 +2456,23 @@ function vActual() {
   else if (A && A.res) drawActual();
   setTimeout(async () => { const h = await actualCompareHtml(b); const box = document.createElement('div'); box.innerHTML = h; const v = $('#view'); if (S.view === 'actual' && v) v.appendChild(box); }, 0);
 }
+// Actual_Spot 파일(Actual, Plan 시트)과 같은 31열 양식. Plan 시트는 끝에 '소재' 열
+const SPOT_FILE_COLS = ['Date', 'Time', 'Spot Type', 'Programme', 'Clock-number', 'Tel-No', 'Channel', 'Creative', 'Dur', 'Ask', 'CTA', 'SMS Keyword', 'VO Artist', 'SPOT', 'Media Cost', 'Media Cost 15%', 'Total Cost inc DTV fee', 'Audience Rating', 'Impacts', '4059F Audience Rating', '4059F Impacts', '구분', 'Matched Tel-No', 'DOW', 'TimeBand', '년', '월', '연월', '일자', 'MediaValue', 'Remark'];
+function spotFileSheet(rows, remarkDef, withSojae) {
+  const sp = outSpec(), DOWK = ['일', '월', '화', '수', '목', '금', '토'], nz = v => v === '' || v === undefined ? null : v;
+  const list = rows.slice().sort((a, b2) => a.Date - b2.Date || String(a.Time || '').localeCompare(String(b2.Time || '')));
+  const data = list.map(o => {
+    const h = parseInt(String(o.Time || ''), 10), tel = o['Tel-No'], c15 = o['Media Cost 15%'], d = o.Date;
+    const mv = o._mv != null && o._mv !== '' ? o._mv : (o._bonus && c15 ? c15 * o._bonus : null);
+    const row = [serial(d), nz(o.Time), nz(o['Spot Type']), nz(o.Programme), nz(o['Clock-number']), tel == null || tel === '' ? 0 : tel, outVal(o, 'Channel', sp), nz(o.Creative), nz(o.Dur), nz(o.Ask), nz(o.CTA), nz(o['SMS Keyword']), nz(o['VO Artist']), o.SPOT ?? 1,
+      o['Media Cost'] != null && o['Media Cost'] !== '' ? o['Media Cost'] : (c15 == null ? null : c15 * 0.85), nz(c15), outVal(o, 'Total Cost inc DTV fee', sp), nz(o['Audience\u00a0Rating']), nz(o.Impacts), nz(o['4059F Audience Rating']), nz(o['4059F Impacts']), 'TVC',
+      DRTV.ymd(d) + '-' + (tel || 0), DOWK[d.getUTCDay()], isNaN(h) ? null : String(h).padStart(2, '0') + '시대', d.getUTCFullYear(), String(d.getUTCMonth() + 1).padStart(2, '0') + '월', ymOfDate(d), String(d.getUTCDate()).padStart(2, '0') + '일', mv, o._remark || remarkDef];
+    if (withSojae) row.push(nz(o.Creative)); return row;
+  });
+  const ws = XLSX.utils.aoa_to_sheet([withSojae ? [...SPOT_FILE_COLS, '소재'] : SPOT_FILE_COLS, ...data]);
+  for (let i = 0; i < data.length; i++) { const c = ws[XLSX.utils.encode_cell({ r: i + 1, c: 0 })]; if (c) c.z = 'yyyy-mm-dd'; }
+  return ws;
+}
 function actualSheets(r, b) {
   const sp = outSpec(), DOWK = ['일', '월', '화', '수', '목', '금', '토'];
   const ana = r.rows.map(o => { const row = {}; sp.cols.forEach(c => { const v = outVal(o, c, sp, true); row[c] = v == null ? '' : v; }); const h = parseInt(String(o.Time || ''), 10);
@@ -2485,12 +2502,18 @@ function drawActual() {
    ${r.keys.map(k => `<tr class="${!k.hasBudget && k.aSpots ? 'bad' : ''}"><td>${esc(k.Channel)}</td><td>${esc(k.Creative)}</td><td class="n">${k.hasBudget ? fmt(k.c15) : '<span class="pill warn">예산 없음</span>'}</td><td class="n">${k.planBonus != null ? fmt1(k.planBonus) : '-'}</td><td class="n"><b>${fmt1(k.bonus)}</b></td><td class="n">${k.aSpots.toLocaleString()}</td><td class="n">${k.pSpots.toLocaleString()}</td><td class="n">${fmt(k.mv)}</td><td class="n">${fmt(k.cost)}</td></tr>`).join('')}
    </tbody></table></div></div>
   <div class="card"><h2>Actual Cue sheet</h2><p class="lead">납품 양식(${esc((OUT_TEMPLATES[sp.key] || OUT_TEMPLATES.std).label)}) 그대로입니다. 내려받는 파일에는 분석용 시트(Remark, MediaValue, 보너스율, 요일·시간대)와 보너스율 시트가 함께 들어갑니다.</p>
-   <div class="row" style="margin-bottom:8px"><button class="pri" id="acDl">xlsx 내려받기</button><button id="acCopy">붙여넣기용 복사</button><button id="acSave">${have ? `실송출 DB ${S.ym} 교체 저장` : `실송출 DB에 ${S.ym} 저장`}</button><span class="note">${have ? `지금 DB ${have.rows.toLocaleString()}행 (${kst(have.replacedAt)})` : ''}</span></div>
+   <div class="row" style="margin-bottom:8px"><button class="pri" id="acDl">xlsx 내려받기</button><button id="acSpot" title="Actual_Spot 파일의 Actual·Plan 시트와 같은 31열">Actual Spot 양식 내려받기</button><button id="acCopy">붙여넣기용 복사</button><button id="acSave">${have ? `실송출 DB ${S.ym} 교체 저장` : `실송출 DB에 ${S.ym} 저장`}</button><span class="note">${have ? `지금 DB ${have.rows.toLocaleString()}행 (${kst(have.replacedAt)})` : ''}</span></div>
    <div class="row" style="margin-bottom:8px"><select id="acCh"><option value="">전체 채널</option>${chs.map(c => `<option ${c === actFilter.ch ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select><select id="acRm"><option value="">전체 행</option><option value="act" ${actFilter.rm === 'act' ? 'selected' : ''}>실송출만</option><option value="완료" ${actFilter.rm === '완료' ? 'selected' : ''}>큐시트 (측정 제외, 완료)</option><option value="예정" ${actFilter.rm === '예정' ? 'selected' : ''}>큐시트 (예정)</option></select><span class="note">${list.length.toLocaleString()}행${list.length > 300 ? ' 중 앞 300행' : ''}</span></div>
    <div class="tbl"><table><thead><tr><th>구분</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${list.slice(0, 300).map(o => `<tr class="${o._src === 'actual' && !o['Tel-No'] ? 'bad' : ''}"><td><span class="pill ${o._src === 'actual' ? 'ok' : o._remark === '예정' ? 'no' : 'warn'}">${o._src === 'actual' ? '실송출' : '큐시트 ' + o._remark}</span></td>${cols.map(c => { const [v, cl] = cell(o, c); return `<td class="${cl}">${esc(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div></div>`;
   $$('[data-aw]').forEach(x => x.onclick = () => { actFilter.w = x.dataset.aw; drawActual(); });
   $('#acCh').onchange = e => { actFilter.ch = e.target.value; drawActual(); };
   $('#acRm').onchange = e => { actFilter.rm = e.target.value; drawActual(); };
+  $('#acSpot').onclick = () => {
+    const wb = XLSX.utils.book_new(), plan = ((S.act && S.act.plan && S.act.plan.rows) || []).filter(o => ymOfDate(o.Date) === S.ym);
+    XLSX.utils.book_append_sheet(wb, spotFileSheet(r.rows, '완료', false), 'Actual');
+    XLSX.utils.book_append_sheet(wb, spotFileSheet(plan, '예정', true), 'Plan');
+    saveFile(`${b.name}_Actual_Spot_${ymCode(S.ym)}.xlsx`, wb); toast(`Actual ${r.rows.length.toLocaleString()}행 · Plan ${plan.length.toLocaleString()}행`);
+  };
   $('#acDl').onclick = () => { const { ana, bon } = actualSheets(r, b); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, rawSheetFrom(r.rows), 'Actual Cue sheet'); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ana), '분석용'); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(bon), '보너스율'); if ((r.dropped || []).length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(r.dropped), '제외 행'); saveFile(`${b.name}_Actual_${ymCode(S.ym)}_${DRTV.ymd(r.today).slice(5).replace('-', '')}까지.xlsx`, wb); };
   $('#acCopy').onclick = () => copyRows(r.rows);
   $('#acSave').onclick = async () => {
