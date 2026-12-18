@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.7.8 (2026-12-18)</div>
+    <div class="tag">DRTV 원툴 v1.7.9 (2026-12-18)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -906,8 +906,9 @@ async function replaceDimension(bid, f, ym) {
     d.mp = (d.mp || []).filter(r => r[0] !== ym).concat((nd.mp || []).filter(r => r[0] === ym));
     d.ch = unionAlias(d.ch, nd.ch); d.cre = unionAlias(d.cre, nd.cre); if ((nd.dtv || []).length) d.dtv = unionAlias(d.dtv, nd.dtv);
   } else {
-    const scoped = (d.cre || []).filter(p => String(p[0]).includes('::') && !(nd.cre || []).some(q => String(q[0]) === String(p[0])));
-    d.cm = nd.cm; d.mp = nd.mp; d.ch = nd.ch; d.cre = (nd.cre || []).concat(scoped);
+    // 앱에서 넣은 월 지정·채널 지정 별칭("2611월::원문", "채널::원문")은 파일에 없어도 남김 (채널·소재 둘 다)
+    const keepScoped = (oldL, newL) => (newL || []).concat((oldL || []).filter(p => String(p[0]).includes('::') && !(newL || []).some(q => String(q[0]) === String(p[0]))));
+    d.cm = nd.cm; d.mp = nd.mp; d.ch = keepScoped(d.ch, nd.ch); d.cre = keepScoped(d.cre, nd.cre);
     d.dtv = (nd.dtv || []).length ? unionAlias(d.dtv, nd.dtv) : (d.dtv || []);
   }
   d.source = f.name;
