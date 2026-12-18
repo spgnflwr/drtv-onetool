@@ -126,7 +126,7 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
 <div class="app">
   <aside class="rail">
     <div class="brandmark">DRTV 원툴</div>
-    <div class="tag">DRTV 원툴 v1.8.0 (2026-12-18)</div>
+    <div class="tag">DRTV 원툴 v1.8.1 (2026-12-18)</div>
     <nav id="nav">
       <div class="grp">시작</div>
       <button data-v="brands">브랜드 설정</button>
@@ -329,7 +329,10 @@ code{font-size:12px;background:var(--soft);padding:1px 5px;border-radius:4px}
     const tg = (raw.meta && raw.meta.targets) || ['개인', '4059F'];
     const ip = tg.indexOf('개인'), it = tg.indexOf(target || '4059F');
     const m = new Map(), add = (mp, key, e) => { const o = mp.get(key) || { '개인': 0, T: 0 }; o['개인'] += ip >= 0 ? (e[3 + ip] || 0) : 0; o.T += it >= 0 ? (e[3 + it] || 0) : 0; mp.set(key, o); };
-    raw.entries.forEach(e => add(m, mapVal(chMap, e[0]) + '|' + e[1] + '|' + e[2], e));
+    // 여러 원문 채널이 같은 표준 채널로 묶이면(예: JTBC·JTBC2·JTBC4 → JTBC pkg) 합계가 아니라 채널 평균을 씀
+    const srcN = new Map();
+    raw.entries.forEach(e => { const k = mapVal(chMap, e[0]) + '|' + e[1] + '|' + e[2]; add(m, k, e); (srcN.get(k) || srcN.set(k, new Set()).get(k)).add(normN(e[0])); });
+    srcN.forEach((st, k) => { if (st.size > 1) { const o = m.get(k); o['개인'] /= st.size; o.T /= st.size; } });
     m.meta = raw.meta || {}; m.target = target || '4059F'; m.hasTarget = it >= 0;
     m.raw = new Map(); raw.entries.forEach(e => add(m.raw, normN(e[0]) + '|' + e[1] + '|' + e[2], e));
     return m;
